@@ -26,7 +26,8 @@ class Solver {
     void initializeTimeStepping(const SpectralField &wavefunction);
     void writeState(const RestartState &state);
     void writeState(const RestartState &state, const std::vector<Complex> &physical);
-    double writeOutputFrame(const RestartState &state, DiagnosticsAverages &averages);
+    void writeOutputFrame(RestartState &state, const DiagnosticsSample &sample,
+                          const DiagnosticsAverages &averages);
     SpectralField makeBenchmarkState() const;
 
     Parameters parameters_;

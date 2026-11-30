@@ -3,9 +3,11 @@
 #include "spectral.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <stdexcept>
 
 namespace {
@@ -19,22 +21,16 @@ std::ofstream numericOutput(const std::filesystem::path &path,
 }
 } // namespace
 
-double writeDiagnostics(const Parameters &parameters, BaseTransform &transform, double time,
-                        std::uint64_t frame, const SpectralField &wavefunction,
-                        const SpectralField &nonlinear, const std::vector<double> &forcingAmplitude,
-                        const std::vector<double> &stochasticQuarticInjectionWeight,
-                        DiagnosticsAverages &averages) {
+DiagnosticsSample sampleDiagnostics(const Parameters &parameters, BaseTransform &transform,
+                                    const SpectralField &wavefunction,
+                                    const SpectralField &nonlinear,
+                                    const std::vector<double> &forcingAmplitude,
+                                    const std::vector<double> &stochasticQuarticInjectionWeight) {
     if (forcingAmplitude.size() != wavefunction.size() ||
         (!stochasticQuarticInjectionWeight.empty() &&
          stochasticQuarticInjectionWeight.size() != wavefunction.size()))
         throw std::runtime_error("invalid forcing diagnostics size");
     const std::size_t bins = parameters.spectrumBins();
-    if (averages.waveActionSpectrum.empty()) {
-        averages.waveActionSpectrum.assign(bins, 0.0);
-        averages.quadraticEnergySpectrum.assign(bins, 0.0);
-        averages.waveActionFlux.assign(bins, 0.0);
-        averages.fullEnergyFlux.assign(bins, 0.0);
-    }
     std::vector<double> waveSpectrum(bins), quadraticSpectrum(bins), waveShell(bins),
         quadraticShell(bins);
     SpectralField hamiltonianRate(wavefunction.size());
@@ -148,38 +144,94 @@ double writeDiagnostics(const Parameters &parameters, BaseTransform &transform, 
         !finiteVector(fullEnergyFlux))
         throw std::runtime_error(
             "diagnostics became non-finite; reduce the time step or coefficients");
-    ++averages.count;
-    for (std::size_t i = 0; i < bins; ++i) {
-        averages.waveActionSpectrum[i] += waveSpectrum[i];
-        averages.quadraticEnergySpectrum[i] += quadraticSpectrum[i];
-        averages.waveActionFlux[i] += waveFlux[i];
-        averages.fullEnergyFlux[i] += fullEnergyFlux[i];
+    return {.totalEnergy = totalEnergy,
+            .kineticEnergy = kineticEnergy,
+            .potentialEnergy = potentialEnergy,
+            .nonlinearEnergy = nonlinearEnergy,
+            .waveAction = waveAction,
+            .waveHypo = waveHypo,
+            .waveHyper = waveHyper,
+            .quadraticHypo = quadraticHypo,
+            .quadraticHyper = quadraticHyper,
+            .totalEnergyHypo = totalEnergyHypo,
+            .totalEnergyHyper = totalEnergyHyper,
+            .expectedFullEnergyInjection = expectedFullEnergyInjection,
+            .waveActionSpectrum = std::move(waveSpectrum),
+            .quadraticEnergySpectrum = std::move(quadraticSpectrum),
+            .waveActionFlux = std::move(waveFlux),
+            .fullEnergyFlux = std::move(fullEnergyFlux)};
+}
+
+void accumulateDiagnostics(const DiagnosticsSample &sample, DiagnosticsAverages &averages) {
+    if (averages.count == std::numeric_limits<std::uint64_t>::max())
+        throw std::runtime_error("diagnostic sample count overflow");
+    const auto bins = sample.waveActionSpectrum.size();
+    const std::array sources{&sample.waveActionSpectrum, &sample.quadraticEnergySpectrum,
+                             &sample.waveActionFlux, &sample.fullEnergyFlux};
+    const std::array sums{&averages.waveActionSpectrum, &averages.quadraticEnergySpectrum,
+                          &averages.waveActionFlux, &averages.fullEnergyFlux};
+    for (std::size_t field = 0; field < sources.size(); ++field) {
+        if (averages.count == 0)
+            sums[field]->assign(bins, 0.0);
+        if (sources[field]->size() != bins || sums[field]->size() != bins)
+            throw std::runtime_error("invalid diagnostic average size");
+        for (std::size_t i = 0; i < bins; ++i) {
+            (*sums[field])[i] += (*sources[field])[i];
+            if (!std::isfinite((*sums[field])[i]))
+                throw std::runtime_error("diagnostic sum became non-finite");
+        }
     }
-    auto diagnostics = numericOutput(parameters.outputDirectory / "diagnostics.csv",
-                                     std::ios::out | std::ios::app);
-    diagnostics << time << ',' << frame << ',' << totalEnergy << ',' << kineticEnergy << ','
-                << potentialEnergy << ',' << nonlinearEnergy << ',' << waveAction << ',' << waveHypo
-                << ',' << waveHyper << ',' << quadraticHypo << ',' << quadraticHyper << ','
-                << totalEnergyHypo << ',' << totalEnergyHyper << ',' << expectedFullEnergyInjection
-                << '\n';
+    ++averages.count;
+}
+
+void writeDiagnostics(const Parameters &parameters, double time, std::uint64_t frame,
+                      const SpectralField &wavefunction, const DiagnosticsSample &sample,
+                      const DiagnosticsAverages &averages,
+                      const DiagnosticsAverages &persistentAverages) {
+    auto diagnostics = numericOutput(parameters.outputDirectory / "diagnostics.csv", std::ios::app);
+    diagnostics << time << ',' << frame << ',' << sample.totalEnergy << ',' << sample.kineticEnergy
+                << ',' << sample.potentialEnergy << ',' << sample.nonlinearEnergy << ','
+                << sample.waveAction << ',' << sample.waveHypo << ',' << sample.waveHyper << ','
+                << sample.quadraticHypo << ',' << sample.quadraticHyper << ','
+                << sample.totalEnergyHypo << ',' << sample.totalEnergyHyper << ','
+                << sample.expectedFullEnergyInjection << '\n';
     closeChecked(diagnostics, "failed while writing diagnostics.csv");
-    auto spectra =
-        numericOutput(parameters.outputDirectory / "spectra.csv", std::ios::out | std::ios::app);
-    auto fluxes =
-        numericOutput(parameters.outputDirectory / "fluxes.csv", std::ios::out | std::ios::app);
-    for (std::size_t i = 0; i < bins; ++i) {
+    auto spectra = numericOutput(parameters.outputDirectory / "spectra.csv", std::ios::app);
+    auto fluxes = numericOutput(parameters.outputDirectory / "fluxes.csv", std::ios::app);
+    auto cumulative = numericOutput(parameters.outputDirectory / "averages.csv", std::ios::app);
+    const double binWidth = std::min(2.0 * gpPi / parameters.lx(), 2.0 * gpPi / parameters.ly());
+    const auto mean = [](std::ostream &stream, const std::vector<double> &sum, std::uint64_t count,
+                         std::size_t i) {
+        if (count != 0)
+            stream << sum.at(i) / static_cast<double>(count);
+    };
+    for (std::size_t i = 0; i < sample.waveActionSpectrum.size(); ++i) {
         const double k = static_cast<double>(i) * binWidth;
-        spectra << time << ',' << frame << ',' << k << ',' << waveSpectrum[i] << ','
-                << quadraticSpectrum[i] << ','
-                << averages.waveActionSpectrum[i] / static_cast<double>(averages.count) << ','
-                << averages.quadraticEnergySpectrum[i] / static_cast<double>(averages.count)
-                << '\n';
-        fluxes << time << ',' << frame << ',' << k << ',' << waveFlux[i] << ',' << fullEnergyFlux[i]
-               << ',' << averages.waveActionFlux[i] / static_cast<double>(averages.count) << ','
-               << averages.fullEnergyFlux[i] / static_cast<double>(averages.count) << '\n';
+        spectra << time << ',' << frame << ',' << k << ',' << sample.waveActionSpectrum[i] << ','
+                << sample.quadraticEnergySpectrum[i] << ',';
+        mean(spectra, averages.waveActionSpectrum, averages.count, i);
+        spectra << ',';
+        mean(spectra, averages.quadraticEnergySpectrum, averages.count, i);
+        spectra << '\n';
+        fluxes << time << ',' << frame << ',' << k << ',' << sample.waveActionFlux[i] << ','
+               << sample.fullEnergyFlux[i] << ',';
+        mean(fluxes, averages.waveActionFlux, averages.count, i);
+        fluxes << ',';
+        mean(fluxes, averages.fullEnergyFlux, averages.count, i);
+        fluxes << '\n';
+        cumulative << time << ',' << frame << ',' << k << ',' << persistentAverages.count << ',';
+        mean(cumulative, persistentAverages.waveActionSpectrum, persistentAverages.count, i);
+        cumulative << ',';
+        mean(cumulative, persistentAverages.quadraticEnergySpectrum, persistentAverages.count, i);
+        cumulative << ',';
+        mean(cumulative, persistentAverages.waveActionFlux, persistentAverages.count, i);
+        cumulative << ',';
+        mean(cumulative, persistentAverages.fullEnergyFlux, persistentAverages.count, i);
+        cumulative << '\n';
     }
     closeChecked(spectra, "failed while writing spectra.csv");
     closeChecked(fluxes, "failed while writing fluxes.csv");
+    closeChecked(cumulative, "failed while writing averages.csv");
     if (parameters.writeModeDiagnostics) {
         auto modes =
             numericOutput(parameters.outputDirectory / "modes.csv", std::ios::out | std::ios::app);
@@ -196,7 +248,6 @@ double writeDiagnostics(const Parameters &parameters, BaseTransform &transform, 
         modes << '\n';
         closeChecked(modes, "failed while writing modes.csv");
     }
-    return totalEnergy;
 }
 
 void writeForcingFiles(const Parameters &parameters, const std::vector<double> &amplitude,

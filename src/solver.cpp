@@ -367,10 +367,13 @@ void Solver::writeState(const RestartState &state, const std::vector<Complex> &p
     randomState << random_;
     distributionState << normal_;
     writeRestart(parameters_, state.time, state.frame, state.wavefunction, randomState.str(),
-                 distributionState.str());
+                 distributionState.str(), state);
 }
 
 void Solver::validateRunBounds(const RestartState &state) const {
+    if (state.completedSteps >
+        std::numeric_limits<std::uint64_t>::max() - parameters_.numberOfSteps)
+        throw std::runtime_error("requested run would overflow completed step count");
     const long double finalTime =
         static_cast<long double>(state.time) +
         static_cast<long double>(parameters_.timeStep) * parameters_.numberOfSteps;
@@ -434,6 +437,8 @@ RestartState Solver::prepareRun() {
                   << " ny = " << parameters_.ny << " timeStep = " << parameters_.timeStep
                   << " numberOfSteps = " << parameters_.numberOfSteps
                   << " outputIntervalSteps = " << parameters_.outputIntervalSteps
+                  << " diagnosticSampleIntervalSteps = "
+                  << parameters_.diagnosticSampleIntervalSteps
                   << "\nrandom seed = " << parameters_.randomSeed << '\n';
     }
     initializeTimeStepping(state.wavefunction);
@@ -478,17 +483,16 @@ double Solver::benchmark(std::uint64_t warmupSteps, std::uint64_t measuredSteps)
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
 
-double Solver::writeOutputFrame(const RestartState &state, DiagnosticsAverages &averages) {
+void Solver::writeOutputFrame(RestartState &state, const DiagnosticsSample &sample,
+                              const DiagnosticsAverages &averages) {
     beginOutputTransaction(parameters_, state.frame);
-    const double energy = writeDiagnostics(
-        parameters_, *baseTransform_, state.time, state.frame, state.wavefunction,
-        diagnosticNonlinearTerm_, forcingAmplitude_, stochasticQuarticInjectionWeight_, averages);
+    writeDiagnostics(parameters_, state.time, state.frame, state.wavefunction, sample, averages,
+                     state.averages);
     std::vector<Complex> physical;
     baseTransform_->inverse(state.wavefunction, physical);
-    writeVortexDiagnostics(parameters_, state.time, state.frame, physical);
+    writeVortexDiagnostics(parameters_, state.time, state.frame, physical, state.vortexTracking);
     writeState(state, physical);
     finishOutputTransaction(parameters_);
-    return energy;
 }
 
 void Solver::run() {
@@ -499,17 +503,31 @@ void Solver::run() {
     for (std::uint64_t stepIndex = 0; stepIndex < parameters_.numberOfSteps; ++stepIndex) {
         const std::uint64_t stepNumber = stepIndex + 1;
         step();
-        if (stepNumber % parameters_.outputIntervalSteps == 0 ||
-            stepNumber == parameters_.numberOfSteps) {
+        ++state.completedSteps;
+        const bool outputDue = stepNumber % parameters_.outputIntervalSteps == 0 ||
+                               stepNumber == parameters_.numberOfSteps;
+        const auto interval = parameters_.diagnosticSampleIntervalSteps;
+        const bool sampleDue = interval == 0 ? outputDue : state.completedSteps % interval == 0;
+        if (outputDue || sampleDue) {
             state.time = static_cast<double>(startTime + static_cast<long double>(stepNumber) *
                                                              parameters_.timeStep);
-            ++state.frame;
+            if (outputDue)
+                ++state.frame;
             backend_->downloadState(state.wavefunction);
             backend_->evaluateCurrent(diagnosticNonlinearTerm_);
             if (backendIsRoot()) {
-                const double energy = writeOutputFrame(state, averages);
-                std::cout << "time = " << state.time << " file = " << state.frame
-                          << " Energy = " << energy << '\n';
+                const auto sample = sampleDiagnostics(
+                    parameters_, *baseTransform_, state.wavefunction, diagnosticNonlinearTerm_,
+                    forcingAmplitude_, stochasticQuarticInjectionWeight_);
+                if (sampleDue) {
+                    accumulateDiagnostics(sample, averages);
+                    accumulateDiagnostics(sample, state.averages);
+                }
+                if (outputDue) {
+                    writeOutputFrame(state, sample, averages);
+                    std::cout << "time = " << state.time << " file = " << state.frame
+                              << " Energy = " << sample.totalEnergy << '\n';
+                }
             }
         }
     }

@@ -141,6 +141,8 @@ void applyParameter(const ParameterSetting &setting, Parameters &parameters) {
         readNumber(parameters.numberOfSteps);
     else if (key == "outputIntervalSteps")
         readNumber(parameters.outputIntervalSteps);
+    else if (key == "diagnosticSampleIntervalSteps")
+        readNumber(parameters.diagnosticSampleIntervalSteps);
     else if (key == "integrator")
         parameters.integrator = parseIntegrator(value);
     else if (key == "dispersionCoefficient")
@@ -191,6 +193,8 @@ void applyParameter(const ParameterSetting &setting, Parameters &parameters) {
         parameters.writeModeDiagnostics = parseBool(value, key);
     else if (key == "writeVortexDiagnostics")
         parameters.writeVortexDiagnostics = parseBool(value, key);
+    else if (key == "vortexTrackingMaxDisplacement")
+        readNumber(parameters.vortexTrackingMaxDisplacement);
     else if (key == "fieldOutputFormat")
         parameters.fieldOutputFormat = parseFieldOutputFormat(value);
     else if (key == "hdf5CompressionLevel")
@@ -328,6 +332,12 @@ void validateParameters(const Parameters &parameters, bool requireExistingInitia
         throw std::runtime_error("numberOfSteps and outputIntervalSteps must be positive");
     if (parameters.threadCount < 0)
         throw std::runtime_error("threadCount cannot be negative");
+    if (!isFinite(parameters.vortexTrackingMaxDisplacement) ||
+        parameters.vortexTrackingMaxDisplacement < 0.0 ||
+        parameters.vortexTrackingMaxDisplacement >=
+            0.5 * std::min(parameters.lx(), parameters.ly()))
+        throw std::runtime_error("vortexTrackingMaxDisplacement must be finite, nonnegative, "
+                                 "and below half the shortest domain length");
     for (const auto [value, name] :
          {std::pair{parameters.dispersionCoefficient, "dispersionCoefficient"},
           std::pair{parameters.nonlinearityCoefficient, "nonlinearityCoefficient"},
@@ -412,6 +422,7 @@ void writeParameterRecord(const Parameters &parameters, const std::string &backe
     write("timeStep", parameters.timeStep);
     write("numberOfSteps", parameters.numberOfSteps);
     write("outputIntervalSteps", parameters.outputIntervalSteps);
+    write("diagnosticSampleIntervalSteps", parameters.diagnosticSampleIntervalSteps);
     write("integrator", integratorName(parameters.integrator));
     write("dispersionCoefficient", parameters.dispersionCoefficient);
     write("nonlinearityCoefficient", parameters.nonlinearityCoefficient);
@@ -437,6 +448,7 @@ void writeParameterRecord(const Parameters &parameters, const std::string &backe
     write("randomSeed", parameters.randomSeed);
     write("writeModeDiagnostics", parameters.writeModeDiagnostics);
     write("writeVortexDiagnostics", parameters.writeVortexDiagnostics);
+    write("vortexTrackingMaxDisplacement", parameters.vortexTrackingMaxDisplacement);
     write("fieldOutputFormat", fieldOutputFormatName(parameters.fieldOutputFormat));
     write("hdf5CompressionLevel", parameters.hdf5CompressionLevel);
     write("fftwPlanning", fftwPlanningName(parameters.fftwPlanning));

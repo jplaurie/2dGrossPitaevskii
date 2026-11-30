@@ -5,6 +5,7 @@ aspectRatio 1
 timeStep 0.0001
 numberOfSteps 10
 outputIntervalSteps 5
+diagnosticSampleIntervalSteps 0
 
 integrator etd4
 dispersionCoefficient -1
@@ -29,6 +30,7 @@ randomSeed 123456
 
 writeModeDiagnostics true
 writeVortexDiagnostics false
+vortexTrackingMaxDisplacement 0
 fieldOutputFormat text
 hdf5CompressionLevel 0
 # For long production jobs, use "measure" plus a persistent wisdom path.

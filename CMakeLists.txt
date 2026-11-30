@@ -47,6 +47,7 @@ set(GP2D_COMMON_SOURCES
     src/spectral.cpp
     src/diagnostics.cpp
     src/vortex_diagnostics.cpp
+    src/vortex_tracking.cpp
     src/hdf5_io.cpp
     src/output.cpp
     src/output_transaction.cpp
@@ -243,6 +244,9 @@ if(BUILD_TESTING)
     target_compile_options(gp2d_runtime_guard_tests PRIVATE -Wall -Wextra -Wpedantic)
   endif()
   add_test(NAME runtime_guards COMMAND gp2d_runtime_guard_tests)
+  add_executable(gp2d_vortex_tracking_tests tests/vortex_tracking.cpp)
+  target_link_libraries(gp2d_vortex_tracking_tests PRIVATE gp2d_common)
+  add_test(NAME vortex_tracking COMMAND gp2d_vortex_tracking_tests)
 
   add_executable(gp2d_initial_condition_tests tests/initial_conditions.cpp)
   target_link_libraries(gp2d_initial_condition_tests PRIVATE gp2d_initial_conditions)
@@ -263,12 +267,17 @@ if(BUILD_TESTING)
     if(GP2D_PLOTTING_IMPORT_STATUS EQUAL 0)
       add_test(NAME plotting_normalization COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/plotting.py)
-      set_tests_properties(plotting_normalization PROPERTIES
+      add_test(NAME time_average_notebook COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/time_average.py)
+      set_tests_properties(plotting_normalization time_average_notebook PROPERTIES
         ENVIRONMENT "MPLCONFIGDIR=${CMAKE_CURRENT_BINARY_DIR}/matplotlib-cache;MPLBACKEND=Agg")
     endif()
     add_test(NAME regression_cpu COMMAND ${Python3_EXECUTABLE}
       ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression.py cpu
       --cpu $<TARGET_FILE:gross_pitaevskii_cpu>)
+    add_test(NAME diagnostic_sampling_cpu COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/diagnostic_sampling.py
+      --solver $<TARGET_FILE:gross_pitaevskii_cpu>)
     add_test(NAME temporal_convergence COMMAND ${Python3_EXECUTABLE}
       ${CMAKE_CURRENT_SOURCE_DIR}/tests/convergence.py
       --cpu $<TARGET_FILE:gross_pitaevskii_cpu>)
@@ -295,6 +304,15 @@ if(BUILD_TESTING)
             --cpu $<TARGET_FILE:gross_pitaevskii_cpu>
             --candidate $<TARGET_FILE:gross_pitaevskii_${backend}> ${launcher})
           set_tests_properties(regression_${backend} PROPERTIES LABELS "backend" TIMEOUT 300)
+          set(sampling_launcher)
+          if(backend STREQUAL "mpi")
+            list(APPEND sampling_launcher --mpiexec ${MPIEXEC_EXECUTABLE}
+              --mpi-numproc-flag=${MPIEXEC_NUMPROC_FLAG})
+          endif()
+          add_test(NAME diagnostic_sampling_${backend} COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/diagnostic_sampling.py
+            --solver $<TARGET_FILE:gross_pitaevskii_${backend}> ${sampling_launcher})
+          set_tests_properties(diagnostic_sampling_${backend} PROPERTIES LABELS "backend" TIMEOUT 300)
           if(backend STREQUAL "mpi")
             # On the 12x14 grid, three ranks leave one padded slab without
             # retained modes, exercising zero-count output gathers.

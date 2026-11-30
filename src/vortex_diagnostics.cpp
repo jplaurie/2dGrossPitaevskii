@@ -14,6 +14,10 @@ namespace {
 constexpr const char *header = "time,frame,positive_vortices,negative_vortices,total_vortices";
 constexpr const char *positionHeader =
     "time,frame,index,x,y,circulation,cell_x,cell_y,core_residual";
+constexpr const char *trackHeader =
+    "time,frame,track_id,circulation,x,y,unwrapped_x,unwrapped_y,velocity_x,velocity_y,age";
+constexpr const char *eventHeader =
+    "time,frame,event,track_id,circulation,last_x,last_y,birth_time,observed_age";
 
 double phaseDifference(Complex left, Complex right) {
     return std::remainder(std::arg(right) - std::arg(left), 2.0 * gpPi);
@@ -106,12 +110,20 @@ void prepareVortexDiagnostics(const Parameters &parameters, bool restarting) {
                parameters.overwriteOutput);
     prepareCsv(parameters.outputDirectory / "vortex_positions.csv", positionHeader, restarting,
                parameters.overwriteOutput);
+    prepareCsv(parameters.outputDirectory / "vortex_tracks.csv", trackHeader, restarting,
+               parameters.overwriteOutput);
+    prepareCsv(parameters.outputDirectory / "vortex_events.csv", eventHeader, restarting,
+               parameters.overwriteOutput);
 }
 
 void writeVortexDiagnostics(const Parameters &parameters, double time, std::uint64_t frame,
-                            const std::vector<Complex> &physical) {
-    if (!parameters.writeVortexDiagnostics)
+                            const std::vector<Complex> &physical, VortexTrackingState &tracking) {
+    if (!parameters.writeVortexDiagnostics) {
+        // Re-enabling detection starts new identities instead of bridging a gap.
+        tracking.initialized = false;
+        tracking.tracks.clear();
         return;
+    }
     const std::vector<DetectedVortex> vortices = detectVortices(parameters, physical);
     std::uint64_t positive = 0, negative = 0;
     for (const DetectedVortex &vortex : vortices) {
@@ -135,4 +147,28 @@ void writeVortexDiagnostics(const Parameters &parameters, double time, std::uint
                   << vortex.coreResidual << '\n';
     }
     closeChecked(positions, "failed while writing vortex_positions.csv");
+    const auto sample = updateVortexTracks(parameters, time, frame, vortices, tracking);
+    std::ofstream tracks(parameters.outputDirectory / "vortex_tracks.csv", std::ios::app);
+    tracks << std::scientific << std::setprecision(12);
+    for (std::size_t i = 0; i < sample.tracks.size(); ++i) {
+        const auto &track = sample.tracks[i];
+        tracks << time << ',' << frame << ',' << track.id << ',' << track.charge << ',' << track.x
+               << ',' << track.y << ',' << track.unwrappedX << ',' << track.unwrappedY << ',';
+        if (sample.matched[i])
+            tracks << sample.velocityX[i];
+        tracks << ',';
+        if (sample.matched[i])
+            tracks << sample.velocityY[i];
+        tracks << ',' << time - track.birthTime << '\n';
+    }
+    closeChecked(tracks, "failed while writing vortex_tracks.csv");
+    std::ofstream events(parameters.outputDirectory / "vortex_events.csv", std::ios::app);
+    events << std::scientific << std::setprecision(12);
+    for (const auto &[kind, records] :
+         {std::pair{"new", &sample.born}, std::pair{"lost", &sample.lost}})
+        for (const auto &track : *records)
+            events << time << ',' << frame << ',' << kind << ',' << track.id << ',' << track.charge
+                   << ',' << track.x << ',' << track.y << ',' << track.birthTime << ','
+                   << time - track.birthTime << '\n';
+    closeChecked(events, "failed while writing vortex_events.csv");
 }

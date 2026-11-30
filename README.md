@@ -5,6 +5,7 @@ domain. A shared numerical model is available through OpenMP, hybrid
 MPI/OpenMP, and CUDA backends.
 
 Current release: `v0.5.0` (2026-10-08).
+Unreleased changes are recorded in [CHANGELOG.md](CHANGELOG.md).
 
 Five executables share one model, parameter format, set of time integrators,
 and output format:
@@ -24,6 +25,10 @@ The solver provides dealiased pseudo-spectral nonlinear evaluation, four
 fixed-step exponential or integrating-factor schemes, reproducible stochastic
 forcing, atomic checkpoints, automatic restart, and cross-backend regression
 tests.
+
+Online spectrum/flux averages can sample independently of field output and
+persist across restarts. Optional vortex diagnostics include persistent
+trajectories, periodic unwrapping, and finite-difference velocities.
 
 ## Equation, forcing, and dissipation
 
@@ -211,7 +216,10 @@ ctest --test-dir build/release --output-on-failure
 ```
 
 CMake omits MPI if MPI or FFTW-MPI is unavailable and omits the CUDA executables if no CUDA
-compiler is found. Useful options are:
+compiler is found. GitHub Actions validates CPU-only and MPI builds, including
+the new sampling, restart, tracking, and notebook checks. CUDA validation runs
+locally when `GP2D_BACKEND_TESTS=ON` and GPU runtime access is available.
+Useful options are:
 
 ```text
 -DGP2D_OPENMP=OFF
@@ -321,6 +329,7 @@ are case-sensitive, and invalid keys, values, or extra fields stop the run.
 | `aspectRatio` | Positive `Lx/(2*pi)` |
 | `timeStep`, `numberOfSteps` | Fixed step and additional steps this invocation |
 | `outputIntervalSteps` | Save cadence; the final step is always saved |
+| `diagnosticSampleIntervalSteps` | Independent spectrum/flux sample cadence; `0` samples at output frames |
 | `integrator` | `etd2`, `etd3`, `etd4`, or `rk2` |
 | `dispersionCoefficient` | `c` in the equation |
 | `nonlinearityCoefficient` | Cubic coefficient `g` |
@@ -340,7 +349,8 @@ are case-sensitive, and invalid keys, values, or extra fields stop the run.
 | `targetWaveActionInjectionRate` | Normalize stochastic forcing when positive |
 | `randomSeed` | Reproducible 64-bit seed; zero chooses and records a time-based seed |
 | `writeModeDiagnostics` | Write selected complex Fourier modes |
-| `writeVortexDiagnostics` | Write winding counts and sub-cell vortex positions |
+| `writeVortexDiagnostics` | Write winding counts, sub-cell positions, and persistent vortex tracks |
+| `vortexTrackingMaxDisplacement` | Maximum physical displacement per detection frame; `0` chooses a grid-based default |
 | `fieldOutputFormat` | Physical snapshots: `text`, `hdf5`, or `both` |
 | `hdf5CompressionLevel` | Deflate level from 0 (off) through 9 |
 | `fftwPlanning` | FFTW planner: `estimate`, `measure`, or `patient` |
@@ -378,12 +388,15 @@ Fresh runs save frame zero, then the requested cadence and final step.
 | `dataDirectory/wavefunction_NNNNNNNN.dat` | Physical `real imag` pairs (`ny` by `2*nx`) |
 | `dataDirectory/wavefunction_NNNNNNNN.h5` | Optional physical `[ny,nx,2]` double dataset and metadata |
 | `dataDirectory/checkpoint_NNNNNNNN.bin` | Normalized complex spectral state |
-| `dataDirectory/restart_state.txt` | Latest time, frame, grid identity, and RNG state |
+| `dataDirectory/restart_state.txt` | Latest time, frame, grid identity, RNG, sample sums, step counter, and active vortex tracks |
 | `outputDirectory/diagnostics.csv` | Hamiltonian components, wave action, and damping rates |
 | `outputDirectory/vortices.csv` | Optional positive/negative phase-winding counts |
 | `outputDirectory/vortex_positions.csv` | Optional charge and sub-cell position of every detected vortex |
+| `outputDirectory/vortex_tracks.csv` | Optional persistent IDs, wrapped/unwrapped positions, velocities, and observed ages |
+| `outputDirectory/vortex_events.csv` | Optional new/lost track records |
 | `outputDirectory/spectra.csv` | Wave-action and quadratic-energy shell spectra |
 | `outputDirectory/fluxes.csv` | Wave-action and full Hamiltonian-energy fluxes |
+| `outputDirectory/averages.csv` | Cumulative sample means of spectra and fluxes, with sample counts |
 | `outputDirectory/modes.csv` | Optional selected complex Fourier modes |
 | `outputDirectory/forcing_*.csv` | Forcing summary and spectrum |
 | `outputDirectory/segments/` | Per-invocation resolved parameters and forcing records |
@@ -404,17 +417,79 @@ gnuplot can read directly:
 gnuplot -e "plot 'frame.gnuplot' using 1:2:5 with image"
 ```
 
-The gnuplot table columns are `x y real imag density phase`. CSV diagnostics
-remain unchanged and can still be plotted directly.
+The gnuplot table columns are `x y real imag density phase`. Existing CSV
+columns remain available and can still be plotted directly.
+
+### Diagnostic sampling and cumulative averages
+
+`diagnosticSampleIntervalSteps` separates online spectrum/flux averaging from
+field output. Its default, `0`, keeps the previous behavior of sampling at
+each output frame, including a final partial interval. A positive value samples
+only at multiples of the cumulative completed-step counter, which is saved
+across restarts. For example:
+
+```text
+outputIntervalSteps 1000
+diagnosticSampleIntervalSteps 10
+```
+
+This takes 100 samples between field files. Sampling-only events do not append
+CSV rows, save wavefunctions, or run vortex detection. Instantaneous diagnostics
+are still evaluated and written at every output frame; coincident sampling and
+output reuse one evaluation. A final step outside the sampling schedule does
+not add an extra sample when the interval is positive.
+
+`averages.csv` is written at output frames. Its `sample_count` and four
+`sample_mean_*` columns include all scheduled samples since the current
+averaging epoch began. Sums and counts are committed with the spectral state,
+so they survive restarts and interrupted output recovery. These are arithmetic
+sample means, rather than time-weighted means; changing the timestep, sampling
+interval, or physical coefficients does not reset the history. Use a new run
+directory for an independent averaging epoch. The existing `segment_mean_*`
+columns in `spectra.csv` and `fluxes.csv` use the same sampling schedule but
+reset at each invocation. Before the first scheduled sample, mean fields are
+empty and `sample_count` is zero.
+
+Version-one restart metadata remains readable. Because it has no saved sample
+sums or step counter, its first continuation starts a new averaging and tracking
+epoch and reports this on stdout. Older saved frames can still be averaged with
+[`scripts/time_average.ipynb`](scripts/time_average.ipynb).
+New restart metadata uses version two and requires this or a newer solver to
+continue the run.
+
+### Vortex positions and tracking
 
 Vortex positions are obtained from phase winding around each periodic grid
 plaquette, followed by a bilinear solve for the zero of the complex field
 inside that plaquette. `core_residual` records the magnitude left at the
 estimated zero and is useful for filtering poorly resolved cores. The
-`index` is local to one frame; persistent trajectory IDs are not yet assigned.
+`index` is local to one frame; persistent identities are recorded separately in
+`vortex_tracks.csv` when `writeVortexDiagnostics true` is enabled.
 The first six columns use the existing PointVortex trajectory schema
 (`time,frame,index,x,y,circulation`), so `vortex_positions.csv` can be passed
 directly to the vortex-imprint tooling with `--frame`.
+
+Tracking uses a deterministic global one-to-one assignment separately for each
+circulation sign. It first maximizes the number of matches within the permitted
+minimum-image displacement, then minimizes their total squared distance.
+`vortexTrackingMaxDisplacement` is a physical distance between consecutive
+output frames. Its default `0` chooses four times the larger grid spacing,
+capped at 49% of the shorter domain length; an explicit value must be smaller
+than half that length. Save frames frequently enough to resolve the motion and
+keep this gate smaller than typical same-sign separations. Dense same-sign
+groups and large displacements can make identity assignments ambiguous. The
+assignment has cubic worst-case runtime in the number of vortices of one sign;
+tracking remains optional through `writeVortexDiagnostics`.
+
+`track_id` is retained through restarts and never reused within a tracking epoch.
+Unwrapped positions accumulate shortest periodic displacements, and velocities
+are finite differences over the actual time between detection frames. New
+tracks have empty velocity fields. `age` measures time since first detection,
+rather than physical time since creation. `vortex_events.csv` labels unmatched
+detections `new` and missing tracks `lost`; a loss alone does not establish an
+annihilation. Lost-event coordinates give the last detected position and their
+age is measured at the first missing frame. Disabling and re-enabling vortex
+diagnostics starts new identities after the gap, while retaining the ID counter.
 
 Here `quadratic_energy` means the kinetic-plus-chemical-potential part,
 `area * sum_k (-c*|k|^2 + mu)*|psi_k|^2`. The diagnostics keep its kinetic
@@ -483,6 +558,7 @@ src/
   integrator.hpp              shared CPU/CUDA stage formulas
   diagnostics.cpp             energies, spectra, fluxes, and forcing records
   vortex_diagnostics.cpp      phase winding and sub-cell vortex positions
+  vortex_tracking.cpp         periodic matching and persistent vortex identities
   hdf5_io.cpp/.hpp            optional HDF5 field reader/writer
   hdf5_export.cpp             HDF5-to-field/gnuplot conversion utility
   output.cpp/.hpp             snapshots, checkpoints, and restart loading
@@ -503,6 +579,9 @@ tests/
   parameters.cpp              parameter parsing and validation tests
   numerics.cpp                direct-DFT nonlinear verification
   runtime_guards.cpp          transaction ordering and workspace reuse tests
+  vortex_tracking.cpp         tracking checks against exhaustive assignment
+  diagnostic_sampling.py      sampling, persistent averages/tracks, and recovery
+  time_average.py             notebook averaging and ASCII-export validation
   initial_conditions.cpp      periodic-phase and core-profile tests
   regression.py               restart and cross-backend comparisons
   convergence.py              exact-solution temporal-order checks
@@ -522,11 +601,13 @@ focused operations.
 
 ## Version history
 
-These versions were assigned retrospectively to the main development milestones;
-the dates below are the dates of the tagged commits.
+Released versions were assigned retrospectively to the main development
+milestones; their dates are the dates of the tagged commits. The unreleased
+row describes the current development changes, without creating a release tag.
 
 | Version | Date | Changes |
 | --- | --- | --- |
+| Unreleased | — | Independent spectrum/flux sampling, restartable cumulative averages, persistent periodic vortex tracks and events, offline averaging notebook/ASCII exports, and CPU/MPI CI coverage. See [CHANGELOG.md](CHANGELOG.md). |
 | `v0.5.0` | 2026-10-08 | Unified backend time stepping, distributed MPI state, FFTW planning/wisdom, CUDA graphs, convergence and CI coverage, HDF5 field I/O/export, periodic 2D vortex detection, and defensive provenance, exporter, transaction, and workspace checks. |
 | `v0.4.0` | 2026-10-04 | Added the mixed-precision CUDA path, reproducible multi-backend benchmarks, performance plots and mixed/full-precision regression coverage. |
 | `v0.3.0` | 2026-09-30 | Added vortex-imprinted initial-condition generation and comoving imaginary-time relaxation, with tests and examples; reorganized the solver for readability. |

@@ -17,6 +17,8 @@ struct Parameters {
     double timeStep = 1.0e-5;
     std::uint64_t numberOfSteps = 9'999'999'999ULL;
     std::uint64_t outputIntervalSteps = 100;
+    // Zero samples at output frames; positive values use the saved step counter.
+    std::uint64_t diagnosticSampleIntervalSteps = 0;
 
     Integrator integrator = Integrator::etd4;
     double dispersionCoefficient = -1.0;
@@ -46,6 +48,8 @@ struct Parameters {
 
     bool writeModeDiagnostics = false;
     bool writeVortexDiagnostics = false;
+    // Zero chooses four grid spacings, capped below half the shortest period.
+    double vortexTrackingMaxDisplacement = 0.0;
     FieldOutputFormat fieldOutputFormat = FieldOutputFormat::text;
     int hdf5CompressionLevel = 0;
     FftwPlanning fftwPlanning = FftwPlanning::estimate;

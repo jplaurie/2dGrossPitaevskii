@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -13,6 +14,7 @@
 #include <limits>
 #include <sstream>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace {
 constexpr std::size_t checkpointChunkComplexValues = 4096;
@@ -169,9 +171,93 @@ bool containsSolverOutput(const std::filesystem::path &directory) {
     constexpr std::array names{
         "diagnostics.csv",     "spectra.csv",          "fluxes.csv",
         "modes.csv",           "vortices.csv",         "vortex_positions.csv",
-        "forcing_summary.csv", "forcing_spectrum.csv", "resolved_parameters.txt"};
+        "forcing_summary.csv", "forcing_spectrum.csv", "resolved_parameters.txt",
+        "averages.csv",        "vortex_tracks.csv",    "vortex_events.csv"};
     return std::any_of(names.begin(), names.end(),
                        [&](const char *name) { return std::filesystem::exists(directory / name); });
+}
+
+void validateStatistics(const Parameters &parameters, const RestartState &state) {
+    const auto &averages = state.averages;
+    if (averages.count > state.completedSteps)
+        throw std::runtime_error("invalid restart diagnostic sample count");
+    const auto bins = averages.count == 0 ? 0 : parameters.spectrumBins();
+    for (const auto *sum : {&averages.waveActionSpectrum, &averages.quadraticEnergySpectrum,
+                            &averages.waveActionFlux, &averages.fullEnergyFlux})
+        if (sum->size() != bins ||
+            !std::all_of(sum->begin(), sum->end(), [](double x) { return std::isfinite(x); }))
+            throw std::runtime_error("invalid restart diagnostic sums");
+    const auto &tracking = state.vortexTracking;
+    if (!std::isfinite(tracking.time) || tracking.time < 0.0 || tracking.time > state.time ||
+        tracking.frame > state.frame || (!tracking.initialized && !tracking.tracks.empty()) ||
+        tracking.tracks.size() > parameters.nx * parameters.ny)
+        throw std::runtime_error("invalid restart vortex tracking state");
+    std::unordered_set<std::uint64_t> ids;
+    for (const auto &track : tracking.tracks)
+        if (track.id >= tracking.nextId || !ids.insert(track.id).second ||
+            (track.charge != 1 && track.charge != -1) || !std::isfinite(track.x) || track.x < 0.0 ||
+            track.x >= parameters.lx() || !std::isfinite(track.y) || track.y < 0.0 ||
+            track.y >= parameters.ly() || !std::isfinite(track.unwrappedX) ||
+            !std::isfinite(track.unwrappedY) || !std::isfinite(track.birthTime) ||
+            track.birthTime < 0.0 || track.birthTime > tracking.time)
+            throw std::runtime_error("invalid restart vortex track");
+}
+
+void readStatistics(std::istream &input, const Parameters &parameters, RestartState &state) {
+    // Stream extraction into unsigned integers accepts negative text. Reject it
+    // explicitly so corrupt counters cannot become huge but apparently valid IDs.
+    const auto readUnsigned = [&](auto &value) {
+        std::string token;
+        if (!(input >> token))
+            return false;
+        const auto result = std::from_chars(token.data(), token.data() + token.size(), value);
+        return result.ec == std::errc{} && result.ptr == token.data() + token.size();
+    };
+    std::string key;
+    std::size_t bins = 0, tracks = 0;
+    if (!(input >> key) || key != "completedSteps" || !readUnsigned(state.completedSteps) ||
+        !(input >> key) || key != "diagnosticSums" || !readUnsigned(state.averages.count) ||
+        !readUnsigned(bins) || bins != (state.averages.count == 0 ? 0 : parameters.spectrumBins()))
+        throw std::runtime_error("malformed restart diagnostic metadata");
+    for (auto *sum : {&state.averages.waveActionSpectrum, &state.averages.quadraticEnergySpectrum,
+                      &state.averages.waveActionFlux, &state.averages.fullEnergyFlux}) {
+        sum->resize(bins);
+        for (double &value : *sum)
+            if (!(input >> value))
+                throw std::runtime_error("truncated restart diagnostic sums");
+    }
+    auto &tracking = state.vortexTracking;
+    if (!(input >> key >> tracking.initialized) || key != "vortexTracking" ||
+        !readUnsigned(tracking.nextId) || !(input >> tracking.time) ||
+        !readUnsigned(tracking.frame) || !readUnsigned(tracks) ||
+        tracks > parameters.nx * parameters.ny)
+        throw std::runtime_error("malformed restart vortex tracking metadata");
+    tracking.tracks.resize(tracks);
+    for (auto &track : tracking.tracks)
+        if (!readUnsigned(track.id) || !(input >> track.charge >> track.x >> track.y >>
+                                         track.unwrappedX >> track.unwrappedY >> track.birthTime))
+            throw std::runtime_error("truncated restart vortex tracks");
+    if (!(input >> std::ws).eof())
+        throw std::runtime_error("unexpected data in restart metadata");
+    validateStatistics(parameters, state);
+}
+
+void writeStatistics(std::ostream &out, const RestartState &state) {
+    out << "completedSteps " << state.completedSteps << "\ndiagnosticSums " << state.averages.count
+        << ' ' << state.averages.waveActionSpectrum.size() << '\n';
+    for (const auto *sum :
+         {&state.averages.waveActionSpectrum, &state.averages.quadraticEnergySpectrum,
+          &state.averages.waveActionFlux, &state.averages.fullEnergyFlux}) {
+        for (double value : *sum)
+            out << value << ' ';
+        out << '\n';
+    }
+    const auto &tracking = state.vortexTracking;
+    out << "vortexTracking " << tracking.initialized << ' ' << tracking.nextId << ' '
+        << tracking.time << ' ' << tracking.frame << ' ' << tracking.tracks.size() << '\n';
+    for (const auto &track : tracking.tracks)
+        out << track.id << ' ' << track.charge << ' ' << track.x << ' ' << track.y << ' '
+            << track.unwrappedX << ' ' << track.unwrappedY << ' ' << track.birthTime << '\n';
 }
 
 } // namespace
@@ -186,7 +272,7 @@ RestartState readRestart(const Parameters &parameters, BaseTransform &transform,
         std::ifstream input(restartPath);
         std::string format, key;
         std::getline(input, format);
-        if (format != "gp2d_restart_v1")
+        if (format != "gp2d_restart_v1" && format != "gp2d_restart_v2")
             throw std::runtime_error("unsupported restart format: " + restartPath.string());
         std::size_t savedNx = 0, savedNy = 0;
         double savedAspect = 0.0;
@@ -204,6 +290,10 @@ RestartState readRestart(const Parameters &parameters, BaseTransform &transform,
         if (key != "randomDistribution")
             throw std::runtime_error("restart is missing randomDistribution state");
         std::getline(input, state.randomDistributionState);
+        if (format == "gp2d_restart_v2")
+            readStatistics(input, parameters, state);
+        else if (isRoot)
+            std::cout << "legacy restart: starting a new diagnostic averaging and tracking epoch\n";
         if (!std::isfinite(state.time) || state.time < 0.0 || savedNx != parameters.nx ||
             savedNy != parameters.ny || savedAspect != parameters.aspectRatio)
             throw std::runtime_error("restart grid, aspect ratio, or time is invalid");
@@ -233,8 +323,9 @@ RestartState readRestart(const Parameters &parameters, BaseTransform &transform,
 }
 
 void prepareOutputFiles(const Parameters &parameters, bool restarting, std::uint64_t restartFrame) {
-    constexpr std::array csvNames{"diagnostics.csv", "spectra.csv",  "fluxes.csv",
-                                  "modes.csv",       "vortices.csv", "vortex_positions.csv"};
+    constexpr std::array csvNames{"diagnostics.csv", "spectra.csv",       "fluxes.csv",
+                                  "modes.csv",       "vortices.csv",      "vortex_positions.csv",
+                                  "averages.csv",    "vortex_tracks.csv", "vortex_events.csv"};
     if (!restarting && !parameters.overwriteOutput &&
         (containsRunData(parameters.dataDirectory) ||
          containsSolverOutput(parameters.outputDirectory)))
@@ -263,6 +354,11 @@ void prepareOutputFiles(const Parameters &parameters, bool restarting, std::uint
     initializeCsv(parameters.outputDirectory / "fluxes.csv",
                   "time,frame,wavenumber,wave_action_flux,full_energy_flux,"
                   "segment_mean_wave_action_flux,segment_mean_full_energy_flux",
+                  restarting, parameters.overwriteOutput);
+    initializeCsv(parameters.outputDirectory / "averages.csv",
+                  "time,frame,wavenumber,sample_count,sample_mean_wave_action_spectrum,"
+                  "sample_mean_quadratic_energy_spectrum,sample_mean_wave_action_flux,"
+                  "sample_mean_full_energy_flux",
                   restarting, parameters.overwriteOutput);
     if (parameters.writeModeDiagnostics)
         initializeCsv(parameters.outputDirectory / "modes.csv",
@@ -307,7 +403,8 @@ void writePhysicalWavefunction(const Parameters &parameters, const std::vector<C
 
 void writeRestart(const Parameters &parameters, double time, std::uint64_t frame,
                   const SpectralField &wavefunction, const std::string &randomEngineState,
-                  const std::string &randomDistributionState) {
+                  const std::string &randomDistributionState, const RestartState &statistics) {
+    validateStatistics(parameters, statistics);
     if (!finiteField(wavefunction))
         throw std::runtime_error("refusing to checkpoint non-finite coefficients");
     const auto binaryPath = checkpointPath(parameters, frame);
@@ -343,10 +440,11 @@ void writeRestart(const Parameters &parameters, double time, std::uint64_t frame
     std::ofstream out(metadataTemporary, std::ios::trunc);
     if (!out)
         throw std::runtime_error("cannot write restart metadata");
-    out << std::setprecision(17) << "gp2d_restart_v1\ntime " << time << "\nframe " << frame
+    out << std::setprecision(17) << "gp2d_restart_v2\ntime " << time << "\nframe " << frame
         << "\nnx " << parameters.nx << "\nny " << parameters.ny << "\naspectRatio "
         << parameters.aspectRatio << "\nrandomSeed " << parameters.randomSeed << "\nrandomEngine "
         << randomEngineState << "\nrandomDistribution " << randomDistributionState << '\n';
+    writeStatistics(out, statistics);
     closeChecked(out, "cannot write restart metadata");
     std::filesystem::rename(metadataTemporary, metadata);
 }

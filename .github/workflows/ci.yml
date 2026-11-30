@@ -1,4 +1,4 @@
-name: CPU validation
+name: CPU and MPI validation
 
 on:
   push:
@@ -7,12 +7,18 @@ on:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        mpi: ["OFF", "ON"]
+    env:
+      # The three-rank small-grid test also runs on two-core hosted runners.
+      OMPI_MCA_rmaps_base_oversubscribe: "1"
     steps:
       - uses: actions/checkout@v4
       - name: Install validation dependencies
-        run: sudo apt-get update && sudo apt-get install -y libfftw3-dev libhdf5-dev python3-numpy python3-matplotlib
+        run: sudo apt-get update && sudo apt-get install -y libfftw3-dev libfftw3-mpi-dev libopenmpi-dev openmpi-bin libhdf5-dev python3-numpy python3-matplotlib
       - name: Configure
-        run: cmake -S . -B build -DGP2D_MPI=OFF -DGP2D_CUDA=OFF -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE=/usr/bin/python3
+        run: cmake -S . -B build -DGP2D_MPI=${{ matrix.mpi }} -DGP2D_CUDA=OFF -DGP2D_BACKEND_TESTS=ON -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE=/usr/bin/python3
       - name: Build
         run: cmake --build build --parallel 2
       - name: Test

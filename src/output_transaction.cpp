@@ -10,8 +10,9 @@
 #include <stdexcept>
 
 namespace {
-constexpr std::array csvNames{"diagnostics.csv", "spectra.csv",  "fluxes.csv",
-                              "modes.csv",       "vortices.csv", "vortex_positions.csv"};
+constexpr std::array csvNames{"diagnostics.csv", "spectra.csv",       "fluxes.csv",
+                              "modes.csv",       "vortices.csv",      "vortex_positions.csv",
+                              "averages.csv",    "vortex_tracks.csv", "vortex_events.csv"};
 
 std::array<std::filesystem::path, 3> frameFiles(const Parameters &parameters, std::uint64_t frame) {
     std::ostringstream suffix;
@@ -33,8 +34,8 @@ std::optional<std::uint64_t> committedFrame(const Parameters &parameters) {
     std::string format, key;
     double time = 0.0;
     std::uint64_t frame = 0;
-    if (!(in >> format) || format != "gp2d_restart_v1" || !(in >> key >> time) || key != "time" ||
-        !(in >> key >> frame) || key != "frame")
+    if (!(in >> format) || (format != "gp2d_restart_v1" && format != "gp2d_restart_v2") ||
+        !(in >> key >> time) || key != "time" || !(in >> key >> frame) || key != "frame")
         throw std::runtime_error("cannot recover output with malformed restart metadata");
     return frame;
 }
@@ -57,12 +58,14 @@ Journal readJournal(const Parameters &parameters) {
     if (!(in >> format >> std::quoted(directory) >> journal.frame >> journal.previousMetadata >>
           journal.previousFrame) ||
         (format != "gp2d_output_transaction_v1" && format != "gp2d_output_transaction_v2" &&
-         format != "gp2d_output_transaction_v3"))
+         format != "gp2d_output_transaction_v3" && format != "gp2d_output_transaction_v4"))
         throw std::runtime_error("malformed output transaction journal");
     journal.csvCount = format == "gp2d_output_transaction_v1"   ? 4
                        : format == "gp2d_output_transaction_v2" ? 5
+                       : format == "gp2d_output_transaction_v3" ? 6
                                                                 : csvNames.size();
-    journal.frameFileCount = format == "gp2d_output_transaction_v3" ? 3 : 2;
+    journal.frameFileCount =
+        (format == "gp2d_output_transaction_v3" || format == "gp2d_output_transaction_v4") ? 3 : 2;
     if (std::filesystem::canonical(parameters.outputDirectory) != std::filesystem::path(directory))
         throw std::runtime_error(
             "recover the interrupted run using its original outputDirectory: " + directory);
@@ -154,7 +157,7 @@ void beginOutputTransaction(const Parameters &parameters, std::uint64_t frame) {
     }
     const auto temporary = parameters.dataDirectory / "output_transaction.tmp";
     std::ofstream out(temporary);
-    out << "gp2d_output_transaction_v3\n"
+    out << "gp2d_output_transaction_v4\n"
         << std::quoted(std::filesystem::canonical(parameters.outputDirectory).string()) << '\n'
         << journal.frame << ' ' << journal.previousMetadata << ' ' << journal.previousFrame << '\n';
     for (std::size_t i = 0; i < csvNames.size(); ++i)

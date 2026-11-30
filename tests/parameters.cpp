@@ -62,6 +62,8 @@ int main() {
                          "timeStep 0.005\n"
                          "numberOfSteps 20\n"
                          "outputIntervalSteps 4\n"
+                         "diagnosticSampleIntervalSteps 2\n"
+                         "vortexTrackingMaxDisplacement 0.3\n"
                          "integrator rk2\n"
                          "forcingEnabled false\n"
                          "forcingProfile singleMode\n"
@@ -85,6 +87,9 @@ int main() {
     require(parameters.timeStep == 0.005, "time step was not parsed");
     require(parameters.numberOfSteps == 20 && parameters.outputIntervalSteps == 4,
             "run length was not parsed");
+    require(parameters.diagnosticSampleIntervalSteps == 2 &&
+                parameters.vortexTrackingMaxDisplacement == 0.3,
+            "diagnostic sampling or tracking settings were not parsed");
     require(parameters.integrator == Integrator::integratingFactorRk2,
             "integrator was not converted to its enum");
     require(parameters.forcingProfile == ForcingProfile::singleMode,
@@ -113,6 +118,14 @@ int main() {
     const auto negativeFile = temporary.path() / "negative.params";
     writeText(negativeFile, "numberOfSteps -1\n");
     requireFailure([&] { (void)readParameters(negativeFile); }, "numberOfSteps cannot be negative");
+    writeText(negativeFile, "diagnosticSampleIntervalSteps -1\n");
+    requireFailure([&] { (void)readParameters(negativeFile); },
+                   "diagnosticSampleIntervalSteps cannot be negative");
+    for (const std::string value : {"-1", "4", "nan", "inf"}) {
+        writeText(negativeFile, "vortexTrackingMaxDisplacement " + value + "\n");
+        requireFailure([&] { (void)readParameters(negativeFile); },
+                       "vortexTrackingMaxDisplacement");
+    }
 
     const auto planningFile = temporary.path() / "planning.params";
     writeText(planningFile, "fftwPlanning exhaustive\n");

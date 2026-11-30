@@ -5,6 +5,9 @@ aspectRatio 1
 timeStep 1.e-6
 numberOfSteps 9999999999
 outputIntervalSteps 100000
+# Spectrum/flux averaging: 0 samples at saved frames; positive values set an
+# independent step cadence. For example, 1000 gives 100 samples per saved frame.
+diagnosticSampleIntervalSteps 0
 
 integrator etd4
 dispersionCoefficient -1
@@ -33,7 +36,11 @@ targetWaveActionInjectionRate 0
 randomSeed 0
 
 writeModeDiagnostics false
+# Enables counts, sub-cell positions, persistent IDs, velocities, and new/lost events.
 writeVortexDiagnostics false
+# Physical displacement between saved frames; 0 uses four grid spacings,
+# capped at 49% of the shorter domain length.
+vortexTrackingMaxDisplacement 0
 fieldOutputFormat text
 hdf5CompressionLevel 0
 fftwPlanning estimate
