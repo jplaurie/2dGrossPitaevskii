@@ -12,11 +12,15 @@ jobs:
         mpi: ["OFF", "ON"]
     env:
       # The three-rank small-grid test also runs on two-core hosted runners.
-      OMPI_MCA_rmaps_base_oversubscribe: "1"
+      # Open MPI 5 delegates process mapping to PRRTE.
+      PRTE_MCA_rmaps_default_mapping_policy: ":oversubscribe"
     steps:
       - uses: actions/checkout@v4
       - name: Install validation dependencies
         run: sudo apt-get update && sudo apt-get install -y libfftw3-dev libfftw3-mpi-dev libopenmpi-dev openmpi-bin libhdf5-dev python3-numpy python3-matplotlib
+      - name: Verify three MPI ranks on two slots
+        if: matrix.mpi == 'ON'
+        run: mpirun --host localhost:2 -n 3 /bin/true
       - name: Configure
         run: cmake -S . -B build -DGP2D_MPI=${{ matrix.mpi }} -DGP2D_CUDA=OFF -DGP2D_BACKEND_TESTS=ON -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE=/usr/bin/python3
       - name: Build

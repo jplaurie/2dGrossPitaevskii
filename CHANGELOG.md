@@ -34,6 +34,13 @@ the release version and citation metadata are unchanged until a new release.
 - `params.txt`, the quickstart parameters, and the README document the new
   settings, outputs, compatibility rules, and tracking limitations.
 
+### Fixed
+
+- Use Open MPI 5/PRRTE oversubscription in GitHub Actions, replacing the
+  obsolete Open MPI 4 setting. The previous setting did not permit the
+  three-rank regression to start on a two-slot runner. An explicit three-rank,
+  two-slot launch check now verifies this before configuration and build.
+
 ### Validation
 
 - Reject negative or malformed unsigned counters and IDs in restart statistics.
@@ -49,4 +56,9 @@ the release version and citation metadata are unchanged until a new release.
 Local validation on 2026-11-30: the release build succeeded, and all 21 tests
 passed with `ctest --test-dir build/release --output-on-failure -j 4`, including
 two- and three-rank MPI regressions and FP64/mixed-precision CUDA checks.
-GitHub Actions execution awaits a push of this commit.
+GitHub Actions for `e3ed426` passed the CPU-only job and 16 of 17 tests in the
+MPI job. The remaining test failed at MPI allocation, before starting the
+solver. Locally, three ranks on two allocated slots reproduce that failure
+with the old setting and launch successfully with the PRRTE setting above.
+The complete three-rank regression also passes under that two-slot restriction.
+The updated workflow still requires a push and a new GitHub Actions run.
