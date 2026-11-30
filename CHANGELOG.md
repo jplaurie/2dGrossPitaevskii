@@ -1,9 +1,6 @@
 # Changelog
 
-## Unreleased
-
-Changes prepared on 2026-11-30. The latest tagged release remains `v0.5.0`;
-the release version and citation metadata are unchanged until a new release.
+## 0.6.0 — 2026-11-30
 
 ### Added
 
@@ -22,6 +19,10 @@ the release version and citation metadata are unchanged until a new release.
 
 ### Changed
 
+- The nonlinear model is `projected_density_v1`, and stochastic increments use
+  `exact_linear_covariance_indexed_modes_v2`. These identifiers are recorded in
+  resolved parameters and run segments. The model and seeded trajectories
+  differ from version 0.5.0; use new run directories for comparisons.
 - Restart metadata version two stores diagnostic sums, counts, cumulative
   steps, and vortex tracks in the atomic metadata commit. Version-one restarts
   remain readable and start a new averaging/tracking epoch.
@@ -56,9 +57,9 @@ the release version and citation metadata are unchanged until a new release.
 Local validation on 2026-11-30: the release build succeeded, and all 21 tests
 passed with `ctest --test-dir build/release --output-on-failure -j 4`, including
 two- and three-rank MPI regressions and FP64/mixed-precision CUDA checks.
-GitHub Actions for `e3ed426` passed the CPU-only job and 16 of 17 tests in the
-MPI job. The remaining test failed at MPI allocation, before starting the
-solver. Locally, three ranks on two allocated slots reproduce that failure
-with the old setting and launch successfully with the PRRTE setting above.
-The complete three-rank regression also passes under that two-slot restriction.
-The updated workflow still requires a push and a new GitHub Actions run.
+The complete three-rank regression also passes with only two allocated slots.
+GitHub Actions passed both CPU and MPI validation for `f9acc72`:
+[successful validation run](https://github.com/jplaurie/2dGrossPitaevskii/actions/runs/46445329899).
+After updating the version metadata to 0.6.0, all binaries rebuilt successfully
+and all 14 CPU-side tests passed. A smoke run confirmed that the solver records
+`solverVersion 0.6.0` in its resolved parameters.

@@ -4,8 +4,8 @@ A C++20 solver for a complex Gross–Pitaevskii field on a doubly periodic
 domain. A shared numerical model is available through OpenMP, hybrid
 MPI/OpenMP, and CUDA backends.
 
-Current release: `v0.5.0` (2026-10-08).
-Unreleased changes are recorded in [CHANGELOG.md](CHANGELOG.md).
+Current release: `v0.6.0` (2026-11-30).
+Release notes are recorded in [CHANGELOG.md](CHANGELOG.md).
 
 Five executables share one model, parameter format, set of time integrators,
 and output format:
@@ -172,7 +172,7 @@ Each step draws one shared generator key; Gaussian increments are indexed by
 that key and the global Fourier mode, so MPI ranks generate only local modes
 while preserving the same noise across backends and rank counts.
 
-The current working tree uses `projected_density_v1` and
+Version 0.6.0 uses `projected_density_v1` and
 `exact_linear_covariance_indexed_modes_v2`, recorded in resolved parameters and
 run segments. These change the nonlinear model and seeded trajectories relative
 to v0.5.0's filtered `psi^2` and sequential Gaussian sampling. Existing
@@ -601,13 +601,12 @@ focused operations.
 
 ## Version history
 
-Released versions were assigned retrospectively to the main development
-milestones; their dates are the dates of the tagged commits. The unreleased
-row describes the current development changes, without creating a release tag.
+Earlier versions were assigned retrospectively to the main development
+milestones. Release dates correspond to the version tags.
 
 | Version | Date | Changes |
 | --- | --- | --- |
-| Unreleased | — | Independent spectrum/flux sampling, restartable cumulative averages, persistent periodic vortex tracks and events, offline averaging notebook/ASCII exports, and CPU/MPI CI coverage. See [CHANGELOG.md](CHANGELOG.md). |
+| `v0.6.0` | 2026-11-30 | Independent spectrum/flux sampling, restartable cumulative averages, persistent periodic vortex tracks and events, offline averaging notebook/ASCII exports, and CPU/MPI CI coverage. See [CHANGELOG.md](CHANGELOG.md). |
 | `v0.5.0` | 2026-10-08 | Unified backend time stepping, distributed MPI state, FFTW planning/wisdom, CUDA graphs, convergence and CI coverage, HDF5 field I/O/export, periodic 2D vortex detection, and defensive provenance, exporter, transaction, and workspace checks. |
 | `v0.4.0` | 2026-10-04 | Added the mixed-precision CUDA path, reproducible multi-backend benchmarks, performance plots and mixed/full-precision regression coverage. |
 | `v0.3.0` | 2026-09-30 | Added vortex-imprinted initial-condition generation and comoving imaginary-time relaxation, with tests and examples; reorganized the solver for readability. |

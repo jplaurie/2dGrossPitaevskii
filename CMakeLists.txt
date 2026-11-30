@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(GrossPitaevskii2D VERSION 0.5.0 LANGUAGES C CXX)
+project(GrossPitaevskii2D VERSION 0.6.0 LANGUAGES C CXX)
 
 find_package(Git QUIET)
 set(GP2D_GIT_COMMIT "unknown")
