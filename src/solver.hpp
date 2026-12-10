@@ -16,7 +16,7 @@ class Solver {
 
   private:
     void buildLinearOperator();
-    void buildIntegrationCoefficients();
+    void buildStochasticNoiseScale();
     void buildForcing();
     void generateNoise(SpectralField &noise);
     void step();

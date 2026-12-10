@@ -23,3 +23,14 @@ void enforceStateConstraints(SpectralField &field, const Parameters &parameters)
     if (parameters.hypoviscosity > 0.0 && parameters.hypoviscosityOrder < 0.0)
         field[0] = Complex{};
 }
+
+DissipationRates dissipationRates(const Parameters &parameters, double k2, double k) {
+    DissipationRates rates{};
+    if (parameters.hyperviscosity > 0.0 &&
+        (!parameters.hyperviscosityCutoffEnabled || k > parameters.hyperviscosityCutoff))
+        rates.hyper = parameters.hyperviscosity * std::pow(k2, parameters.hyperviscosityOrder);
+    if ((k2 > 0.0 || parameters.hypoviscosityOrder >= 0.0) && parameters.hypoviscosity > 0.0 &&
+        (!parameters.hypoviscosityCutoffEnabled || k < parameters.hypoviscosityCutoff))
+        rates.hypo = parameters.hypoviscosity * std::pow(k2, parameters.hypoviscosityOrder);
+    return rates;
+}

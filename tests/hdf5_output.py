@@ -3,6 +3,7 @@
 
 import argparse
 import math
+import os
 import signal
 import subprocess
 import tempfile
@@ -83,6 +84,13 @@ def main():
             assert max(abs(a - b) for a, b in zip(expected, actual)) < 1e-12
             require_failure([args.exporter, hdf5_field, exported, "--format"],
                             "usage: gp2d_hdf5_export")
+
+        original = hdf5_field.read_bytes()
+        alias = root / "snapshot-alias.h5"
+        os.link(hdf5_field, alias)
+        for destination in (hdf5_field, alias):
+            require_failure([args.exporter, hdf5_field, destination], "refers to the input")
+            assert hdf5_field.read_bytes() == original
 
         table = root / "gnuplot.dat"
         run([args.exporter, root / "data/wavefunction_00000001.h5", table,

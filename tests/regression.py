@@ -246,6 +246,18 @@ def cpu_checks(root, cpu):
     assert checkpoint(full) == checkpoint(split)
     assert len(list((split / "output/segments").glob("segment_*"))) == 2
 
+    metadata = split / "data/restart_state.txt"
+    original = metadata.read_text().splitlines()
+    for key, description in (("randomEngine", "random-generator"),
+                             ("randomDistribution", "normal-distribution")):
+        index = next(i for i, line in enumerate(original) if line.startswith(key + " "))
+        for invalid in (key + " ", original[index] + " garbage"):
+            lines = original.copy()
+            lines[index] = invalid
+            metadata.write_text("\n".join(lines) + "\n")
+            run_error(cpu, params, f"cannot restore {description} state")
+    metadata.write_text("\n".join(original) + "\n")
+
     # An uncommitted frame is rolled back to its exact CSV offsets before the
     # step is repeated from the committed checkpoint.
     recovery = root / "recovery"

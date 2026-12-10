@@ -41,3 +41,8 @@ inline std::size_t paddedIndexForBaseMode(const Parameters &parameters, std::siz
 double waveNumberSquared(const Parameters &parameters, std::size_t x, std::size_t y);
 double ginzburgLandauFactor(const Parameters &parameters, double k2);
 void enforceStateConstraints(SpectralField &field, const Parameters &parameters);
+
+struct DissipationRates {
+    double hyper, hypo;
+};
+DissipationRates dissipationRates(const Parameters &parameters, double k2, double k);

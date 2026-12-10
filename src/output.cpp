@@ -1,6 +1,7 @@
 #include "output.hpp"
 #include "hdf5_io.hpp"
 #include "io_utils.hpp"
+#include "output_files.hpp"
 #include "spectral.hpp"
 #include "vortex_diagnostics.hpp"
 
@@ -19,28 +20,17 @@
 namespace {
 constexpr std::size_t checkpointChunkComplexValues = 4096;
 
+std::filesystem::path framePath(const Parameters &parameters, std::uint64_t frame,
+                                const char *prefix, const char *extension) {
+    std::ostringstream name;
+    name << prefix << std::setw(8) << std::setfill('0') << frame << extension;
+    return parameters.dataDirectory / name.str();
+}
+
 bool finiteField(const SpectralField &field) {
     return std::all_of(field.begin(), field.end(), [](Complex value) {
         return std::isfinite(value.real()) && std::isfinite(value.imag());
     });
-}
-
-std::filesystem::path wavefunctionPath(const Parameters &parameters, std::uint64_t frame) {
-    std::ostringstream name;
-    name << "wavefunction_" << std::setw(8) << std::setfill('0') << frame << ".dat";
-    return parameters.dataDirectory / name.str();
-}
-
-std::filesystem::path hdf5WavefunctionPath(const Parameters &parameters, std::uint64_t frame) {
-    std::ostringstream name;
-    name << "wavefunction_" << std::setw(8) << std::setfill('0') << frame << ".h5";
-    return parameters.dataDirectory / name.str();
-}
-
-std::filesystem::path checkpointPath(const Parameters &parameters, std::uint64_t frame) {
-    std::ostringstream name;
-    name << "checkpoint_" << std::setw(8) << std::setfill('0') << frame << ".bin";
-    return parameters.dataDirectory / name.str();
 }
 
 std::ofstream numericOutput(const std::filesystem::path &path,
@@ -139,6 +129,7 @@ void initializeCsv(const std::filesystem::path &path, const std::string &header,
     if (!output)
         throw std::runtime_error("cannot initialize CSV file: " + path.string());
     output << header << '\n';
+    closeChecked(output, "cannot initialize CSV file: " + path.string());
 }
 
 std::uint64_t lastCsvFrame(const std::filesystem::path &path) {
@@ -168,13 +159,14 @@ bool containsRunData(const std::filesystem::path &directory) {
 }
 
 bool containsSolverOutput(const std::filesystem::path &directory) {
-    constexpr std::array names{
-        "diagnostics.csv",     "spectra.csv",          "fluxes.csv",
-        "modes.csv",           "vortices.csv",         "vortex_positions.csv",
-        "forcing_summary.csv", "forcing_spectrum.csv", "resolved_parameters.txt",
-        "averages.csv",        "vortex_tracks.csv",    "vortex_events.csv"};
-    return std::any_of(names.begin(), names.end(),
-                       [&](const char *name) { return std::filesystem::exists(directory / name); });
+    for (const auto &csv : diagnosticCsvs)
+        if (std::filesystem::exists(directory / csv.name))
+            return true;
+    for (const char *name :
+         {"forcing_summary.csv", "forcing_spectrum.csv", "resolved_parameters.txt"})
+        if (std::filesystem::exists(directory / name))
+            return true;
+    return false;
 }
 
 void validateStatistics(const Parameters &parameters, const RestartState &state) {
@@ -262,6 +254,18 @@ void writeStatistics(std::ostream &out, const RestartState &state) {
 
 } // namespace
 
+std::filesystem::path wavefunctionPath(const Parameters &parameters, std::uint64_t frame) {
+    return framePath(parameters, frame, "wavefunction_", ".dat");
+}
+
+std::filesystem::path checkpointPath(const Parameters &parameters, std::uint64_t frame) {
+    return framePath(parameters, frame, "checkpoint_", ".bin");
+}
+
+std::filesystem::path hdf5WavefunctionPath(const Parameters &parameters, std::uint64_t frame) {
+    return framePath(parameters, frame, "wavefunction_", ".h5");
+}
+
 RestartState readRestart(const Parameters &parameters, BaseTransform &transform, bool isRoot) {
     std::filesystem::create_directories(parameters.dataDirectory);
     std::filesystem::create_directories(parameters.outputDirectory);
@@ -323,50 +327,22 @@ RestartState readRestart(const Parameters &parameters, BaseTransform &transform,
 }
 
 void prepareOutputFiles(const Parameters &parameters, bool restarting, std::uint64_t restartFrame) {
-    constexpr std::array csvNames{"diagnostics.csv", "spectra.csv",       "fluxes.csv",
-                                  "modes.csv",       "vortices.csv",      "vortex_positions.csv",
-                                  "averages.csv",    "vortex_tracks.csv", "vortex_events.csv"};
     if (!restarting && !parameters.overwriteOutput &&
         (containsRunData(parameters.dataDirectory) ||
          containsSolverOutput(parameters.outputDirectory)))
         throw std::runtime_error("solver output already exists; use new "
                                  "directories or set overwriteOutput true");
     if (restarting) {
-        for (const char *name : csvNames) {
-            const auto path = parameters.outputDirectory / name;
+        for (const auto &csv : diagnosticCsvs) {
+            const auto path = parameters.outputDirectory / csv.name;
             if (std::filesystem::exists(path) && lastCsvFrame(path) > restartFrame)
                 throw std::runtime_error(path.string() + " contains frames newer than the restart");
         }
     }
-    initializeCsv(parameters.outputDirectory / "diagnostics.csv",
-                  "time,frame,total_energy,kinetic_energy,potential_energy,nonlinear_"
-                  "energy,"
-                  "wave_action,wave_action_dissipation_hypo,wave_action_dissipation_hyper,"
-                  "quadratic_energy_dissipation_hypo,quadratic_energy_dissipation_hyper,"
-                  "total_energy_dissipation_hypo,total_energy_dissipation_hyper,"
-                  "expected_full_energy_injection",
-                  restarting, parameters.overwriteOutput);
-    initializeCsv(parameters.outputDirectory / "spectra.csv",
-                  "time,frame,wavenumber,wave_action_spectrum,quadratic_energy_spectrum,"
-                  "segment_mean_wave_action_spectrum,segment_mean_quadratic_energy_"
-                  "spectrum",
-                  restarting, parameters.overwriteOutput);
-    initializeCsv(parameters.outputDirectory / "fluxes.csv",
-                  "time,frame,wavenumber,wave_action_flux,full_energy_flux,"
-                  "segment_mean_wave_action_flux,segment_mean_full_energy_flux",
-                  restarting, parameters.overwriteOutput);
-    initializeCsv(parameters.outputDirectory / "averages.csv",
-                  "time,frame,wavenumber,sample_count,sample_mean_wave_action_spectrum,"
-                  "sample_mean_quadratic_energy_spectrum,sample_mean_wave_action_flux,"
-                  "sample_mean_full_energy_flux",
-                  restarting, parameters.overwriteOutput);
-    if (parameters.writeModeDiagnostics)
-        initializeCsv(parameters.outputDirectory / "modes.csv",
-                      "time,frame,psi_1_0_real,psi_1_0_imag,psi_0_1_real,"
-                      "psi_0_1_imag,psi_1_1_real,psi_1_1_imag,psi_2_1_real,"
-                      "psi_2_1_imag,psi_0_3_real,psi_0_3_imag",
-                      restarting, parameters.overwriteOutput);
-    prepareVortexDiagnostics(parameters, restarting);
+    for (const auto &csv : diagnosticCsvs)
+        if (!csv.enabled || parameters.*csv.enabled)
+            initializeCsv(parameters.outputDirectory / csv.name, csv.header, restarting,
+                          parameters.overwriteOutput);
 }
 
 void writePhysicalWavefunction(const Parameters &parameters, const std::vector<Complex> &physical,

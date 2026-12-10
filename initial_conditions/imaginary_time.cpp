@@ -1,12 +1,11 @@
 #include "backend.hpp"
 #include "fftw_utils.hpp"
-#include "integrator.hpp"
+#include "host_stepper.hpp"
 #include "parallel.hpp"
 #include "spectral.hpp"
 #include "vortex_field.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -121,96 +120,14 @@ CommandLine parseCommandLine(int argc, char **argv) {
     return command;
 }
 
-Complex phi(Complex z, int order) {
-    double factorial = 1.0;
-    for (int k = 2; k <= order; ++k)
-        factorial *= k;
-    if (std::abs(z) < 2.0) {
-        Complex term = 1.0 / factorial;
-        Complex sum = term;
-        for (int k = 1; k < 64; ++k) {
-            term *= z / static_cast<double>(order + k);
-            sum += term;
-            if (std::abs(term) < 1.0e-17 * std::abs(sum))
-                break;
-        }
-        return sum;
-    }
-    Complex value = (std::exp(z) - 1.0) / z;
-    double previousFactorial = 1.0;
-    for (int k = 2; k <= order; ++k) {
-        value = (value - 1.0 / previousFactorial) / z;
-        previousFactorial *= k;
-    }
-    return value;
-}
-
-IntegrationCoefficients buildCoefficients(const Parameters &parameters,
-                                          const std::vector<Complex> &linearOperator) {
-    IntegrationCoefficients result;
-    const std::size_t count = linearOperator.size();
-    result.e1.resize(count);
-    if (parameters.usesEtd()) {
-        result.q1.resize(count);
-        result.f1.resize(count);
-        if (parameters.integrator != Integrator::etd2) {
-            result.e2.resize(count);
-            result.q2.resize(count);
-            result.f2.resize(count);
-            result.f3.resize(count);
-        }
-        if (parameters.integrator == Integrator::etd4) {
-            result.q3.resize(count);
-            result.q4.resize(count);
-            result.q5.resize(count);
-        }
-    }
-    forEachIndex(count, [&](std::size_t i) {
-        const Complex z = parameters.timeStep * linearOperator[i];
-        result.e1[i] = std::exp(z);
-        if (!parameters.usesEtd())
-            return;
-        const Complex p1 = phi(z, 1), p2 = phi(z, 2);
-        if (parameters.integrator == Integrator::etd2) {
-            result.q1[i] = parameters.timeStep * p1;
-            result.f1[i] = parameters.timeStep * p2;
-            return;
-        }
-        const Complex p3 = phi(z, 3), halfP1 = phi(0.5 * z, 1);
-        result.e2[i] = std::exp(0.5 * z);
-        result.q1[i] = 0.5 * parameters.timeStep * halfP1;
-        result.q2[i] = parameters.timeStep * p1;
-        result.f1[i] = parameters.timeStep * (p1 - 3.0 * p2 + 4.0 * p3);
-        result.f2[i] = parameters.timeStep * (p2 - 2.0 * p3);
-        result.f3[i] = parameters.timeStep * (-p2 + 4.0 * p3);
-        if (parameters.integrator == Integrator::etd4) {
-            const Complex halfP2 = phi(0.5 * z, 2);
-            result.q2[i] = parameters.timeStep * (0.5 * halfP1 - halfP2);
-            result.q3[i] = parameters.timeStep * halfP2;
-            result.q4[i] = parameters.timeStep * (p1 - 2.0 * p2);
-            result.q5[i] = 2.0 * parameters.timeStep * p2;
-        }
-    });
-    for (const auto *field : result.fields())
-        if (!std::all_of(field->begin(), field->end(), [](Complex value) {
-                return std::isfinite(value.real()) && std::isfinite(value.imag());
-            }))
-            throw std::runtime_error("non-finite imaginary-time integration coefficient");
-    return result;
-}
-
 class Relaxer {
   public:
     Relaxer(Parameters parameters, double driftX, double driftY,
             std::unique_ptr<NonlinearBackend> backend)
         : parameters_(std::move(parameters)), driftX_(driftX), driftY_(driftY),
           backend_(std::move(backend)), transform_(parameters_),
-          linearOperator_(parameters_.nx * parameters_.ny),
-          stages_{SpectralField(linearOperator_.size()), SpectralField(linearOperator_.size()),
-                  SpectralField(linearOperator_.size()), SpectralField(linearOperator_.size())},
-          states_{SpectralField(linearOperator_.size()), SpectralField(linearOperator_.size()),
-                  SpectralField(linearOperator_.size())},
-          work_(linearOperator_.size()), zeroRate_(linearOperator_.size()) {
+          linearOperator_(parameters_.nx * parameters_.ny), work_(linearOperator_.size()),
+          zeroRate_(linearOperator_.size()) {
         for (std::size_t y = 0; y < parameters_.ny; ++y)
             for (std::size_t x = 0; x < parameters_.nx; ++x) {
                 const std::size_t i = spectralIndex(x, y, parameters_.nx);
@@ -222,7 +139,8 @@ class Relaxer {
                 linearOperator_[i] = parameters_.dispersionCoefficient * k2 -
                                      parameters_.chemicalPotential + driftX_ * kx + driftY_ * ky;
             }
-        coefficients_ = buildCoefficients(parameters_, linearOperator_);
+        coefficients_ = makeIntegrationCoefficients(parameters_, linearOperator_);
+        workspace_.initialize(linearOperator_.size(), parameters_.nonlinearStageCount());
     }
 
     BaseTransform &transform() { return transform_; }
@@ -234,33 +152,10 @@ class Relaxer {
     }
 
     void step(SpectralField &wavefunction) {
-        const auto c = coefficients_.pointers();
-        nonlinear(wavefunction, stages_[0]);
-        forEachIndex(wavefunction.size(), [&](std::size_t i) {
-            states_[0][i] = integrationStageA(parameters_.integrator, parameters_.timeStep, i, c,
-                                              wavefunction[i], stages_[0][i]);
-        });
-        nonlinear(states_[0], stages_[1]);
-        if (parameters_.integrator == Integrator::etd3 ||
-            parameters_.integrator == Integrator::etd4) {
-            forEachIndex(wavefunction.size(), [&](std::size_t i) {
-                states_[1][i] = integrationStageB(parameters_.integrator, i, c, wavefunction[i],
-                                                  stages_[0][i], stages_[1][i]);
-            });
-            nonlinear(states_[1], stages_[2]);
-        }
-        if (parameters_.integrator == Integrator::etd4) {
-            forEachIndex(wavefunction.size(), [&](std::size_t i) {
-                states_[2][i] =
-                    integrationStageC(i, c, wavefunction[i], stages_[0][i], stages_[2][i]);
-            });
-            nonlinear(states_[2], stages_[3]);
-        }
-        forEachIndex(wavefunction.size(), [&](std::size_t i) {
-            wavefunction[i] = integrationFinish(parameters_.integrator, parameters_.timeStep, i, c,
-                                                wavefunction[i], states_[0][i], stages_[0][i],
-                                                stages_[1][i], stages_[2][i], stages_[3][i]);
-        });
+        advanceHostTimeStep(
+            parameters_, coefficients_, wavefunction, {}, workspace_,
+            [&](const SpectralField &input, SpectralField &rhs) { nonlinear(input, rhs); },
+            [](SpectralField &) {});
     }
 
     struct Diagnostic {
@@ -312,8 +207,7 @@ class Relaxer {
     BaseTransform transform_;
     SpectralField linearOperator_;
     IntegrationCoefficients coefficients_;
-    std::array<SpectralField, 4> stages_;
-    std::array<SpectralField, 3> states_;
+    HostIntegrationWorkspace workspace_;
     SpectralField work_, zeroRate_;
 };
 

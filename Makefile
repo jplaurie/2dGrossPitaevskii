@@ -1,7 +1,9 @@
 BUILD_DIR ?= build/release
 BUILD_TYPE ?= Release
 JOBS ?= 4
-CUDA_ARCHITECTURES ?= 120
+ifdef CUDA_ARCHITECTURES
+CUDA_ARCH_OPTION = "-DGP2D_CUDA_ARCHITECTURES=$(CUDA_ARCHITECTURES)"
+endif
 
 .PHONY: all cpu cpu-serial mpi cuda cuda-mixed exporter benchmark-backends initial test clean configure
 
@@ -9,8 +11,7 @@ all: configure
 	cmake --build $(BUILD_DIR) -j$(JOBS)
 
 configure:
-	cmake -S . -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) \
-		-DGP2D_CUDA_ARCHITECTURES=$(CUDA_ARCHITECTURES)
+	cmake -S . -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) $(CUDA_ARCH_OPTION)
 
 cpu: configure
 	cmake --build $(BUILD_DIR) --target gross_pitaevskii_cpu -j$(JOBS)

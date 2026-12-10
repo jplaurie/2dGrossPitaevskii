@@ -11,34 +11,8 @@
 #include <vector>
 
 namespace {
-constexpr const char *header = "time,frame,positive_vortices,negative_vortices,total_vortices";
-constexpr const char *positionHeader =
-    "time,frame,index,x,y,circulation,cell_x,cell_y,core_residual";
-constexpr const char *trackHeader =
-    "time,frame,track_id,circulation,x,y,unwrapped_x,unwrapped_y,velocity_x,velocity_y,age";
-constexpr const char *eventHeader =
-    "time,frame,event,track_id,circulation,last_x,last_y,birth_time,observed_age";
-
 double phaseDifference(Complex left, Complex right) {
     return std::remainder(std::arg(right) - std::arg(left), 2.0 * gpPi);
-}
-
-void prepareCsv(const std::filesystem::path &path, const char *expectedHeader, bool restarting,
-                bool overwrite) {
-    if (restarting && std::filesystem::exists(path)) {
-        std::ifstream input(path);
-        std::string existingHeader;
-        std::getline(input, existingHeader);
-        if (existingHeader != expectedHeader)
-            throw std::runtime_error("CSV header does not match this solver version: " +
-                                     path.string());
-        return;
-    }
-    if (!restarting && std::filesystem::exists(path) && !overwrite)
-        throw std::runtime_error("refusing to overwrite existing output: " + path.string());
-    std::ofstream output(path, std::ios::trunc);
-    output << expectedHeader << '\n';
-    closeChecked(output, "cannot initialize vortex diagnostics: " + path.string());
 }
 
 std::pair<Complex, std::pair<double, double>> locateBilinearZero(Complex a, Complex b, Complex c,
@@ -101,19 +75,6 @@ std::vector<DetectedVortex> detectVortices(const Parameters &parameters,
         }
     }
     return vortices;
-}
-
-void prepareVortexDiagnostics(const Parameters &parameters, bool restarting) {
-    if (!parameters.writeVortexDiagnostics)
-        return;
-    prepareCsv(parameters.outputDirectory / "vortices.csv", header, restarting,
-               parameters.overwriteOutput);
-    prepareCsv(parameters.outputDirectory / "vortex_positions.csv", positionHeader, restarting,
-               parameters.overwriteOutput);
-    prepareCsv(parameters.outputDirectory / "vortex_tracks.csv", trackHeader, restarting,
-               parameters.overwriteOutput);
-    prepareCsv(parameters.outputDirectory / "vortex_events.csv", eventHeader, restarting,
-               parameters.overwriteOutput);
 }
 
 void writeVortexDiagnostics(const Parameters &parameters, double time, std::uint64_t frame,

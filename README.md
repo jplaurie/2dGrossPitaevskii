@@ -235,6 +235,20 @@ CUDA, a visible GPU. Convenience targets are `make cpu`, `make mpi`, `make cpu-s
 `make cuda`, `make cuda-mixed`, `make benchmark-backends`, and `make test`; set `BUILD_DIR`
 if desired.
 
+For a local GPU with CMake 3.24 or newer, use `native` with the GPU visible.
+For a build shared across machines, supply a quoted list of compute capabilities
+supported by your CUDA Toolkit. Explicit targets also work on build hosts without
+a GPU. The setting applies to both precisions and their benchmarks.
+
+```bash
+make cuda cuda-mixed BUILD_DIR=build/cuda-native CUDA_ARCHITECTURES=native
+make cuda cuda-mixed BUILD_DIR=build/cuda-portable 'CUDA_ARCHITECTURES=86;120'
+```
+
+With direct CMake, pass `'-DGP2D_CUDA_ARCHITECTURES=86;120'` at configure time.
+A fresh build with no override uses CMake's CUDA architecture setting. An existing
+build directory retains its configured selection.
+
 ## Performance benchmark
 
 This benchmark measures complete ETD4-B timesteps on square grids. Each timestep evaluates the
@@ -555,13 +569,14 @@ src/
   fftw_utils.cpp/.hpp         base-grid complex FFTW transforms
   solver.cpp/.hpp             linear operator, forcing, and time stepping
   host_stepper.hpp            shared host ETD/RK timestep orchestration
-  integrator.hpp              shared CPU/CUDA stage formulas
+  integrator.cpp/.hpp         shared ETD coefficients and CPU/CUDA stage formulas
   diagnostics.cpp             energies, spectra, fluxes, and forcing records
   vortex_diagnostics.cpp      phase winding and sub-cell vortex positions
   vortex_tracking.cpp         periodic matching and persistent vortex identities
   hdf5_io.cpp/.hpp            optional HDF5 field reader/writer
   hdf5_export.cpp             HDF5-to-field/gnuplot conversion utility
   output.cpp/.hpp             snapshots, checkpoints, and restart loading
+  output_files.hpp            diagnostic CSV schemas and frame path declarations
   output_transaction.cpp      atomic output recovery and run history
   backend.hpp                 common nonlinear-backend interface
   backend_cpu.cpp             FFTW/OpenMP cubic backend

@@ -43,6 +43,5 @@ VortexTrackingSample updateVortexTracks(const Parameters &parameters, double tim
 std::vector<DetectedVortex> detectVortices(const Parameters &parameters,
                                            const std::vector<Complex> &physical);
 
-void prepareVortexDiagnostics(const Parameters &parameters, bool restarting);
 void writeVortexDiagnostics(const Parameters &parameters, double time, std::uint64_t frame,
                             const std::vector<Complex> &physical, VortexTrackingState &tracking);

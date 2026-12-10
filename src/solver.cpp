@@ -55,7 +55,8 @@ Solver::Solver(Parameters parameters, std::unique_ptr<NonlinearBackend> backend)
         omp_set_num_threads(parameters_.threadCount);
 #endif
     buildLinearOperator();
-    buildIntegrationCoefficients();
+    coefficients_ = makeIntegrationCoefficients(parameters_, linearOperator_);
+    buildStochasticNoiseScale();
     SpectralField{}.swap(linearOperator_);
     if (parameters_.forcingEnabled) {
         buildForcing();
@@ -83,99 +84,24 @@ void Solver::buildLinearOperator() {
         const double hamiltonian =
             -parameters_.dispersionCoefficient * k2 + parameters_.chemicalPotential;
         Complex value = hamiltonian / Complex(-gamma, 1.0);
-        if (parameters_.hyperviscosity > 0.0 &&
-            (!parameters_.hyperviscosityCutoffEnabled || k > parameters_.hyperviscosityCutoff))
-            value -= parameters_.hyperviscosity * std::pow(k2, parameters_.hyperviscosityOrder);
-        if ((k2 > 0.0 || parameters_.hypoviscosityOrder >= 0.0) &&
-            parameters_.hypoviscosity > 0.0 &&
-            (!parameters_.hypoviscosityCutoffEnabled || k < parameters_.hypoviscosityCutoff))
-            value -= parameters_.hypoviscosity * std::pow(k2, parameters_.hypoviscosityOrder);
-        linearOperator_[index] = value;
+        const auto rates = dissipationRates(parameters_, k2, k);
+        linearOperator_[index] = value - rates.hyper - rates.hypo;
     });
     if (parameters_.hypoviscosity > 0.0 && parameters_.hypoviscosityOrder < 0.0)
         linearOperator_[0] = Complex{};
     requireFinite(linearOperator_, "linear operator; reduce dissipation coefficients or orders");
 }
 
-void Solver::buildIntegrationCoefficients() {
-    const auto phi = [](Complex z, int order) {
-        double factorial = 1.0;
-        for (int k = 2; k <= order; ++k)
-            factorial *= k;
-        if (std::abs(z) < 2.0) {
-            Complex term = 1.0 / factorial;
-            Complex sum = term;
-            for (int k = 1; k < 64; ++k) {
-                term *= z / static_cast<double>(order + k);
-                sum += term;
-                if (std::abs(term) < 1.e-17 * std::abs(sum))
-                    break;
-            }
-            return sum;
-        }
-        Complex value = (std::exp(z) - 1.0) / z;
-        double previousFactorial = 1.0;
-        for (int k = 2; k <= order; ++k) {
-            value = (value - 1.0 / previousFactorial) / z;
-            previousFactorial *= k;
-        }
-        return value;
-    };
-    IntegrationCoefficients &coefficients = coefficients_;
-    coefficients.e1 = makeSpectralField(parameters_);
-    if (parameters_.usesEtd()) {
-        coefficients.q1 = makeSpectralField(parameters_);
-        coefficients.f1 = makeSpectralField(parameters_);
-        if (parameters_.integrator != Integrator::etd2) {
-            coefficients.e2 = makeSpectralField(parameters_);
-            coefficients.q2 = makeSpectralField(parameters_);
-            coefficients.f2 = makeSpectralField(parameters_);
-            coefficients.f3 = makeSpectralField(parameters_);
-        }
-        if (parameters_.integrator == Integrator::etd4) {
-            coefficients.q3 = makeSpectralField(parameters_);
-            coefficients.q4 = makeSpectralField(parameters_);
-            coefficients.q5 = makeSpectralField(parameters_);
-        }
-    }
+void Solver::buildStochasticNoiseScale() {
     const double h = parameters_.timeStep;
-    forEachIndex(linearOperator_.size(), [&](std::size_t i) {
-        const Complex z = h * linearOperator_[i];
-        coefficients.e1[i] = std::exp(z);
-        if (parameters_.usesEtd()) {
-            const Complex p1 = phi(z, 1), p2 = phi(z, 2);
-            if (parameters_.integrator == Integrator::etd2) {
-                coefficients.q1[i] = h * p1;
-                coefficients.f1[i] = h * p2;
-            } else {
-                const Complex p3 = phi(z, 3), halfP1 = phi(0.5 * z, 1);
-                coefficients.e2[i] = std::exp(0.5 * z);
-                coefficients.q1[i] = (0.5 * h) * halfP1;
-                coefficients.q2[i] = h * p1;
-                coefficients.f1[i] = h * (p1 - 3.0 * p2 + 4.0 * p3);
-                coefficients.f2[i] = h * (p2 - 2.0 * p3);
-                coefficients.f3[i] = h * (-p2 + 4.0 * p3);
-                if (parameters_.integrator == Integrator::etd4) {
-                    const Complex halfP2 = phi(0.5 * z, 2);
-                    coefficients.q2[i] = h * (0.5 * halfP1 - halfP2);
-                    coefficients.q3[i] = h * halfP2;
-                    coefficients.q4[i] = h * (p1 - 2.0 * p2);
-                    coefficients.q5[i] = (2.0 * h) * p2;
-                }
-            }
-        }
-        if (!stochasticNoiseScale_.empty()) {
-            const double a = linearOperator_[i].real();
-            const double ah = a * h;
-            const double variance =
-                std::abs(ah) < 1.e-8 ? h * (1.0 + ah) : std::expm1(2.0 * ah) / (2.0 * a);
-            stochasticNoiseScale_[i] = std::sqrt(variance);
-        }
+    forEachIndex(stochasticNoiseScale_.size(), [&](std::size_t i) {
+        const double a = linearOperator_[i].real();
+        const double ah = a * h;
+        const double variance =
+            std::abs(ah) < 1.e-8 ? h * (1.0 + ah) : std::expm1(2.0 * ah) / (2.0 * a);
+        stochasticNoiseScale_[i] = std::sqrt(variance);
     });
-    for (const auto *values : coefficients.fields())
-        requireFinite(*values, "time integration coefficients");
-    if (!stochasticNoiseScale_.empty() &&
-        !std::all_of(stochasticNoiseScale_.begin(), stochasticNoiseScale_.end(),
+    if (!std::all_of(stochasticNoiseScale_.begin(), stochasticNoiseScale_.end(),
                      [](double x) { return std::isfinite(x) && x >= 0.0; }))
         throw std::runtime_error("stochastic integration coefficients are non-finite");
 }
@@ -392,19 +318,16 @@ void Solver::validateRunBounds(const RestartState &state) const {
 }
 
 void Solver::restoreRandomState(const RestartState &state) {
-    if (!state.randomEngineState.empty()) {
-        std::istringstream savedEngine(state.randomEngineState);
-        if (!(savedEngine >> random_))
-            throw std::runtime_error("cannot restore random-generator state");
-        parameters_.randomSeed = state.randomSeed;
-    }
-    if (!state.randomDistributionState.empty()) {
-        std::istringstream savedDistribution(state.randomDistributionState);
-        if (!(savedDistribution >> normal_))
-            throw std::runtime_error("cannot restore normal-distribution state");
-    } else if (state.restarting) {
-        normal_.reset();
-    }
+    if (!state.restarting)
+        return;
+    const auto restore = [](const std::string &text, auto &value, const char *description) {
+        std::istringstream input(text);
+        if (!(input >> value) || !(input >> std::ws).eof())
+            throw std::runtime_error(std::string("cannot restore ") + description + " state");
+    };
+    restore(state.randomEngineState, random_, "random-generator");
+    restore(state.randomDistributionState, normal_, "normal-distribution");
+    parameters_.randomSeed = state.randomSeed;
 }
 
 void Solver::initializeTimeStepping(const SpectralField &wavefunction) {

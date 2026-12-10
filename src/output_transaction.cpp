@@ -1,5 +1,6 @@
 #include "io_utils.hpp"
 #include "output.hpp"
+#include "output_files.hpp"
 
 #include <array>
 #include <fstream>
@@ -10,16 +11,9 @@
 #include <stdexcept>
 
 namespace {
-constexpr std::array csvNames{"diagnostics.csv", "spectra.csv",       "fluxes.csv",
-                              "modes.csv",       "vortices.csv",      "vortex_positions.csv",
-                              "averages.csv",    "vortex_tracks.csv", "vortex_events.csv"};
-
 std::array<std::filesystem::path, 3> frameFiles(const Parameters &parameters, std::uint64_t frame) {
-    std::ostringstream suffix;
-    suffix << std::setw(8) << std::setfill('0') << frame;
-    return {parameters.dataDirectory / ("wavefunction_" + suffix.str() + ".dat"),
-            parameters.dataDirectory / ("checkpoint_" + suffix.str() + ".bin"),
-            parameters.dataDirectory / ("wavefunction_" + suffix.str() + ".h5")};
+    return {wavefunctionPath(parameters, frame), checkpointPath(parameters, frame),
+            hdf5WavefunctionPath(parameters, frame)};
 }
 
 std::filesystem::path appended(const std::filesystem::path &path, const char *suffix) {
@@ -44,9 +38,9 @@ struct Journal {
     std::uint64_t frame{};
     bool previousMetadata{};
     std::uint64_t previousFrame{};
-    std::size_t csvCount = csvNames.size();
-    std::array<bool, csvNames.size()> csvExisted{};
-    std::array<std::uintmax_t, csvNames.size()> csvSizes{};
+    std::size_t csvCount = diagnosticCsvs.size();
+    std::array<bool, diagnosticCsvs.size()> csvExisted{};
+    std::array<std::uintmax_t, diagnosticCsvs.size()> csvSizes{};
     std::size_t frameFileCount = 3;
     std::array<bool, 3> frameExisted{};
 };
@@ -63,7 +57,7 @@ Journal readJournal(const Parameters &parameters) {
     journal.csvCount = format == "gp2d_output_transaction_v1"   ? 4
                        : format == "gp2d_output_transaction_v2" ? 5
                        : format == "gp2d_output_transaction_v3" ? 6
-                                                                : csvNames.size();
+                                                                : diagnosticCsvs.size();
     journal.frameFileCount =
         (format == "gp2d_output_transaction_v3" || format == "gp2d_output_transaction_v4") ? 3 : 2;
     if (std::filesystem::canonical(parameters.outputDirectory) != std::filesystem::path(directory))
@@ -100,13 +94,13 @@ bool recoverOutputTransaction(const Parameters &parameters) {
         throw std::runtime_error(
             "restart metadata does not match the interrupted output transaction");
     for (std::size_t i = 0; i < journal.csvCount; ++i) {
-        const auto path = parameters.outputDirectory / csvNames[i];
+        const auto path = parameters.outputDirectory / diagnosticCsvs[i].name;
         if (journal.csvExisted[i] && (!std::filesystem::exists(path) ||
                                       std::filesystem::file_size(path) < journal.csvSizes[i]))
             throw std::runtime_error("committed CSV data is missing: " + path.string());
     }
     for (std::size_t i = 0; i < journal.csvCount; ++i) {
-        const auto path = parameters.outputDirectory / csvNames[i];
+        const auto path = parameters.outputDirectory / diagnosticCsvs[i].name;
         if (journal.csvExisted[i])
             std::filesystem::resize_file(path, journal.csvSizes[i]);
         else
@@ -149,8 +143,8 @@ void beginOutputTransaction(const Parameters &parameters, std::uint64_t frame) {
                 throw std::runtime_error("untracked temporary output file: " +
                                          appended(files[i], suffix).string());
     }
-    for (std::size_t i = 0; i < csvNames.size(); ++i) {
-        const auto path = parameters.outputDirectory / csvNames[i];
+    for (std::size_t i = 0; i < diagnosticCsvs.size(); ++i) {
+        const auto path = parameters.outputDirectory / diagnosticCsvs[i].name;
         journal.csvExisted[i] = std::filesystem::exists(path);
         if (journal.csvExisted[i])
             journal.csvSizes[i] = std::filesystem::file_size(path);
@@ -160,7 +154,7 @@ void beginOutputTransaction(const Parameters &parameters, std::uint64_t frame) {
     out << "gp2d_output_transaction_v4\n"
         << std::quoted(std::filesystem::canonical(parameters.outputDirectory).string()) << '\n'
         << journal.frame << ' ' << journal.previousMetadata << ' ' << journal.previousFrame << '\n';
-    for (std::size_t i = 0; i < csvNames.size(); ++i)
+    for (std::size_t i = 0; i < diagnosticCsvs.size(); ++i)
         out << journal.csvExisted[i] << ' ' << journal.csvSizes[i] << '\n';
     for (const bool existed : journal.frameExisted)
         out << existed << '\n';

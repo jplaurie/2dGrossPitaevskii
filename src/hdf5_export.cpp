@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <exception>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -52,6 +53,8 @@ int main(int argc, char **argv) {
         std::ofstream file;
         std::ostream *output = &std::cout;
         if (std::string(argv[2]) != "-") {
+            if (std::filesystem::exists(argv[2]) && std::filesystem::equivalent(argv[1], argv[2]))
+                throw std::runtime_error("export destination refers to the input snapshot");
             file.open(argv[2]);
             if (!file)
                 throw std::runtime_error("cannot create export file: " + std::string(argv[2]));

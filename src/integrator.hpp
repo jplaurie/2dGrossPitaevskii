@@ -32,6 +32,10 @@ struct IntegrationCoefficients {
     }
 };
 
+IntegrationCoefficients
+makeIntegrationCoefficients(const Parameters &parameters,
+                            const IntegrationCoefficients::Field &linearOperator);
+
 template <class T>
 GP2D_HD T integrationStageA(Integrator method, double h, std::size_t i, CoefficientPointers<T> c,
                             T w, T n1) {

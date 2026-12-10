@@ -55,20 +55,11 @@ DiagnosticsSample sampleDiagnostics(const Parameters &parameters, BaseTransform 
             waveAction += area * modalWaveAction;
             kineticEnergy += area * kineticWeight * modalWaveAction;
             potentialEnergy += area * parameters.chemicalPotential * modalWaveAction;
-            double hyperviscousRate = 0.0, hypoviscousRate = 0.0;
-            if (parameters.hyperviscosity > 0.0 &&
-                (!parameters.hyperviscosityCutoffEnabled || k > parameters.hyperviscosityCutoff))
-                hyperviscousRate =
-                    parameters.hyperviscosity * std::pow(k2, parameters.hyperviscosityOrder);
-            if ((k2 > 0.0 || parameters.hypoviscosityOrder >= 0.0) &&
-                parameters.hypoviscosity > 0.0 &&
-                (!parameters.hypoviscosityCutoffEnabled || k < parameters.hypoviscosityCutoff))
-                hypoviscousRate =
-                    parameters.hypoviscosity * std::pow(k2, parameters.hypoviscosityOrder);
-            waveHyper += 2.0 * area * hyperviscousRate * modalWaveAction;
-            waveHypo += 2.0 * area * hypoviscousRate * modalWaveAction;
-            quadraticHyper += 2.0 * area * weight * hyperviscousRate * modalWaveAction;
-            quadraticHypo += 2.0 * area * weight * hypoviscousRate * modalWaveAction;
+            const auto rates = dissipationRates(parameters, k2, k);
+            waveHyper += 2.0 * area * rates.hyper * modalWaveAction;
+            waveHypo += 2.0 * area * rates.hypo * modalWaveAction;
+            quadraticHyper += 2.0 * area * weight * rates.hyper * modalWaveAction;
+            quadraticHypo += 2.0 * area * weight * rates.hypo * modalWaveAction;
             const std::size_t bin = static_cast<std::size_t>(k / binWidth);
             if (bin >= bins)
                 throw std::logic_error("spectrum bin count is too small");
@@ -91,9 +82,9 @@ DiagnosticsSample sampleDiagnostics(const Parameters &parameters, BaseTransform 
                     2.0 * area *
                     std::real(std::conj(hamiltonianGradient) * forcingAmplitude[index]);
             }
-            totalEnergyHyper += 2.0 * area * hyperviscousRate *
+            totalEnergyHyper += 2.0 * area * rates.hyper *
                                 std::real(std::conj(hamiltonianGradient) * wavefunction[index]);
-            totalEnergyHypo += 2.0 * area * hypoviscousRate *
+            totalEnergyHypo += 2.0 * area * rates.hypo *
                                std::real(std::conj(hamiltonianGradient) * wavefunction[index]);
             const double transfer =
                 -2.0 * area * std::real(std::conj(wavefunction[index]) * conservativeNonlinear);
