@@ -43,7 +43,7 @@ writeVortexDiagnostics false
 vortexTrackingMaxDisplacement 0
 fieldOutputFormat text
 hdf5CompressionLevel 0
-fftwPlanning estimate
+fftwPlanning measure
 fftwWisdomFile gp2d.fftw-wisdom
 cudaGraphEnabled false
 threadCount 0

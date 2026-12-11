@@ -170,7 +170,8 @@ def main():
     parser.add_argument("--warmup-steps", type=int, default=2)
     parser.add_argument("--minimum-timed-steps", type=int, default=3)
     parser.add_argument("--cpu-threads", nargs="+", type=int, default=[physical])
-    parser.add_argument("--mpi-ranks", nargs="+", type=int, default=[physical])
+    parser.add_argument("--mpi-ranks", nargs="*", type=int, default=[physical],
+                        help="single-threaded MPI rank counts; omit the values for a hybrid-only sweep")
     parser.add_argument("--hybrid", nargs="+", default=[], metavar="RANKSxTHREADS",
                         help="additional MPI configurations using multiple threads per rank")
     parser.add_argument("--seed", type=int, default=20261211)
@@ -189,7 +190,9 @@ def main():
         if threads < 2 or ranks * threads > physical:
             parser.error("--hybrid requires multiple threads per rank and one core per worker")
         hybrid.append(("mpi", threads, ranks))
-    if cores and max(*args.cpu_threads, *args.mpi_ranks) > sum(map(len, cores)):
+    if "mpi" in args.backends and not (args.mpi_ranks or hybrid):
+        parser.error("MPI requires at least one rank count or hybrid configuration")
+    if cores and max([*args.cpu_threads, *args.mpi_ranks]) > sum(map(len, cores)):
         parser.error("requested workers exceed available logical CPUs")
 
     configurations = {

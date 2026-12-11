@@ -253,49 +253,50 @@ build directory retains its configured selection.
 
 The benchmark measures complete ETD4-B timesteps on square grids. Each timestep evaluates
 the cubic term four times, with four complex FFTs per evaluation on a 3/2-padded grid.
-The December 2026 run used a Release build on an AMD Ryzen 9 9900X (12 physical cores,
-24 logical CPUs) and one NVIDIA GeForce RTX 5070. Each point is the median of five trials,
-with bars spanning the observed minimum and maximum. Speedups use the serial CPU median
-for the same grid.
+The Release runs used an AMD Ryzen 9 9900X (12 physical cores, 24 logical CPUs) and an NVIDIA
+GeForce RTX 5070. Each point is the median of five trials. Error bars span the observed
+minimum and maximum, and speedups use the serial CPU median for the same grid.
+
+The OpenMP and hybrid MPI/OpenMP rows were refreshed with FFTW's OpenMP library
+(`fftw3_omp`). Serial CPU, single-threaded MPI ranks, and CUDA retain their original trials.
+FFTW planning uses `estimate` in the benchmark.
 
 ![Timestep time and speedup for serial CPU, 12-thread OpenMP, 12-rank MPI, and both CUDA precisions](benchmarks/backend_scaling.svg)
 
 | Grid | CPU serial | OpenMP, 12 threads | MPI, 12 ranks | CUDA FP64 | CUDA mixed |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 64 × 64 | 0.4938 ms | 0.573 ms | 0.3804 ms | 0.2927 ms | 0.0987 ms |
-| 128 × 128 | 4.86 ms | 6.657 ms | 1.432 ms | 0.4986 ms | 0.1224 ms |
-| 256 × 256 | 39.5 ms | 36.51 ms | 4.403 ms | 0.9055 ms | 0.2072 ms |
-| 512 × 512 | 253.5 ms | 130.6 ms | 23.96 ms | 4.481 ms | 0.6678 ms |
-| 1,024 × 1,024 | 1.955 s | 334.9 ms | 180.8 ms | 21.37 ms | 2.935 ms |
-| 2,048 × 2,048 | 4.535 s | 801.3 ms | 982.4 ms | 95.77 ms | 20.99 ms |
+| 64 × 64 | 0.4938 ms | 0.586 ms | 0.3804 ms | 0.2927 ms | 0.0987 ms |
+| 128 × 128 | 4.86 ms | 1.135 ms | 1.432 ms | 0.4986 ms | 0.1224 ms |
+| 256 × 256 | 39.5 ms | 4.621 ms | 4.403 ms | 0.9055 ms | 0.2072 ms |
+| 512 × 512 | 253.5 ms | 27.99 ms | 23.96 ms | 4.481 ms | 0.6678 ms |
+| 1,024 × 1,024 | 1.955 s | 219 ms | 180.8 ms | 21.37 ms | 2.935 ms |
+| 2,048 × 2,048 | 4.535 s | 642.9 ms | 982.4 ms | 95.77 ms | 20.99 ms |
 
-At 2,048 × 2,048, mixed CUDA took 20.99 ms per step, a speedup of 216× over serial CPU,
-28.2× over the fastest CPU configuration (24 OpenMP threads), and 4.56× over FP64 CUDA.
+At 2,048 × 2,048, mixed CUDA took 20.99 ms per step, a
+216× speedup over the serial reference and
+30.6× over the fastest CPU configuration measured.
 
 ![CPU speedup by worker count for all six grids](benchmarks/worker_scaling.svg)
 
 The CPU sweep used 1, 2, 4, 6, 8, 12, and 24 OpenMP threads or single-threaded MPI ranks.
 The 24-worker points use both SMT hardware threads per core. The open markers show
-two hybrid MPI/OpenMP layouts that each use 12 workers. The runner restricts each process
-or MPI rank to its assigned CPUs while letting both OpenMP and FFTW's pthread workers use
-the full assigned mask.
+two hybrid MPI/OpenMP layouts that each use 12 workers.
 
-MPI had the lowest CPU median through 1,024 × 1,024. The fastest MPI rank count rose from
-4 at 64 × 64 to 6 at 128 × 128 and 8 at 256 × 256. At 512 × 512, 24 ranks had a slightly
-lower median than 12 ranks, with a wider range of 23.1–42.5 ms versus 23.8–24.9 ms.
-At 2,048 × 2,048, OpenMP led the CPU results. Its 24-thread median was 592.7 ms per step
-(7.65× over serial), and the fastest MPI median was 838.9 ms with 24 ranks.
+| Grid | Lowest OpenMP median | Lowest MPI median |
+| ---: | ---: | ---: |
+| 64 × 64 | 0.2815 ms (6 threads) | 0.2939 ms (4 ranks) |
+| 128 × 128 | 0.9733 ms (6 threads) | 1.046 ms (6 ranks) |
+| 256 × 256 | 4.131 ms (24 threads) | 3.801 ms (8 ranks) |
+| 512 × 512 | 26.07 ms (24 threads) | 23.26 ms (24 ranks) |
+| 1,024 × 1,024 | 174.9 ms (24 threads) | 176.7 ms (24 ranks) |
+| 2,048 × 2,048 | 642.9 ms (12 threads) | 838.9 ms (24 ranks) |
 
-Trials ran sequentially in shuffled configuration order within each grid. CPU and GPU activity
-was sampled about every two seconds with the desktop session active. Across 929 samples, no other
-GPU compute processes were observed. Peak sampled background CPU use was about 40% of one logical
-CPU.
-
-Timing starts after runtime startup, FFT planning, allocation, coefficient/state upload, and
-warm-up. Each trial targets 0.75 seconds of timed work, with a minimum of three steps through
+Trials ran sequentially in shuffled configuration order within each grid. Timing starts
+after runtime startup, FFT planning, allocation, coefficient/state upload, and warm-up.
+Each trial targets 0.75 seconds of timed work, with a minimum of three steps through
 1,024 × 1,024 and one at 2,048 × 2,048. Timing includes synchronization and excludes diagnostics,
-file output, and final GPU download. Raw trials, build and activity metadata, and reproduction
-commands are in [benchmarks/](benchmarks/).
+file output, and final GPU download. Raw trials, activity metadata, and reproduction commands
+are in [benchmarks/](benchmarks/).
 
 The mixed backend retains the spectral state, ETD stages and coefficients, forcing, stochastic
 increments, and extracted nonlinear result in FP64. Only the padded FFT fields and pointwise cubic
@@ -382,7 +383,7 @@ are case-sensitive, and invalid keys, values, or extra fields stop the run.
 | `vortexTrackingMaxDisplacement` | Maximum physical displacement per detection frame; `0` chooses a grid-based default |
 | `fieldOutputFormat` | Physical snapshots: `text`, `hdf5`, or `both` |
 | `hdf5CompressionLevel` | Deflate level from 0 (off) through 9 |
-| `fftwPlanning` | FFTW planner: `estimate`, `measure`, or `patient` |
+| `fftwPlanning` | FFTW planner (`measure` by default, with `estimate` and `patient` also available) |
 | `fftwWisdomFile` | Optional FFTW wisdom file to import and update |
 | `cudaGraphEnabled` | Capture/replay the CUDA timestep (CUDA backends only) |
 | `threadCount` | Host threads per process; zero uses the runtime default |
@@ -398,6 +399,7 @@ true; disabled forcing parameters are parsed but otherwise ignored.
 `measure` and `patient` spend more time planning but can improve repeated FFT
 performance; `fftwWisdomFile` persists those plans and MPI broadcasts/gathers
 wisdom across ranks.
+Use the same wisdom file and backend configuration to reuse the FFT plans across restarts.
 For negative `hypoviscosityOrder`, the hypoviscous multiplier is singular at
 `k=0`. The mean mode is therefore explicitly set to zero on initialization,
 including restart, and at every integration stage.

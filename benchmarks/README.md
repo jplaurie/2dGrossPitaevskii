@@ -1,5 +1,9 @@
 # Backend benchmarks
 
+The recorded OpenMP and hybrid MPI/OpenMP trials use FFTW’s OpenMP library
+(`fftw3_omp`). The serial CPU, single-threaded MPI rank, and CUDA trials retain their
+original measurements. Each system JSON records the refresh separately.
+
 The benchmark times complete ETD4-B timesteps on square grids. Each timestep evaluates the
 cubic term four times, with four complex FFTs per evaluation on a 3/2-padded grid.
 
@@ -33,12 +37,14 @@ runner calibrates each configuration toward 0.75 seconds of timed work per trial
 through 1,024 use two warm-up steps and at least three timed steps. The 2,048 grid uses one
 warm-up step and at least one timed step. A single slow timestep can exceed the target time.
 
+To collect just the refreshed OpenMP and hybrid cases, add `--backends cpu mpi`
+and pass `--mpi-ranks` without values alongside `--hybrid 6x2 3x4`.
+
 CPU serial uses a build without OpenMP or threaded FFTW. On Linux the runner pins its serial and
 OpenMP processes with `taskset` when available. Up to 12 workers use distinct physical cores.
 At 24 workers, OpenMP uses both hardware threads per core, and Open MPI binds ranks to individual
-hardware threads. The hybrid runs give each rank a disjoint group of cores. OpenMP binding is
-disabled inside each process or rank so its OpenMP and FFTW pthread pools can both use the full
-assigned CPU mask. The `cpu_threads` column records threads per rank for MPI and total threads
+hardware threads. The hybrid runs give each rank a disjoint group of cores. The process
+CPU mask applies to both the solver’s OpenMP loops and the FFTs. The `cpu_threads` column records threads per rank for MPI and total threads
 for OpenMP.
 CUDA runs use one GPU. Mixed CUDA keeps spectral state, integration, coefficients, forcing, and
 noise in FP64 while using FP32 for padded FFT fields and pointwise cubic products.
@@ -53,3 +59,7 @@ Raw trial data are in [results.csv](results.csv) and [results_large.csv](results
 The matching [system.json](system.json) and [system_large.json](system_large.json) record the
 build, hardware, and sampled background CPU and GPU activity. The runner uses the Python
 standard library. Plot generation also requires Matplotlib.
+
+The eight-thread configuration at 256 × 256 was recalibrated because its initial
+timed intervals fell well below the target duration. The CSV contains the repeated
+trials, and `calibration_repeats` in the OpenMP refresh metadata records both settings.

@@ -207,5 +207,141 @@
       "kworker/u97:2-events_unbound": 0.064,
       "kworker/u97:15-events_unbound": 0.064
     }
+  },
+  "openmp_refresh": {
+    "generated_utc": "2026-12-11T12:06:46.041773+00:00",
+    "completed_utc": "2026-12-11T12:10:47.115304+00:00",
+    "cpu_model": "AMD Ryzen 9 9900X 12-Core Processor",
+    "git_commit": "28f7343b91837594e19fe2c239911d1c9fa0b09e",
+    "git_dirty": true,
+    "resolutions": [
+      2048
+    ],
+    "trials": 5,
+    "target_timed_seconds_per_trial": 0.75,
+    "minimum_timed_steps": 1,
+    "warmup_steps": 1,
+    "logical_cpu_ids_by_core": [
+      [
+        0,
+        12
+      ],
+      [
+        1,
+        13
+      ],
+      [
+        2,
+        14
+      ],
+      [
+        3,
+        15
+      ],
+      [
+        4,
+        16
+      ],
+      [
+        5,
+        17
+      ],
+      [
+        6,
+        18
+      ],
+      [
+        7,
+        19
+      ],
+      [
+        8,
+        20
+      ],
+      [
+        9,
+        21
+      ],
+      [
+        10,
+        22
+      ],
+      [
+        11,
+        23
+      ]
+    ],
+    "configurations": [
+      {
+        "backend": "CPU/OpenMP",
+        "cpu_threads": 1,
+        "mpi_ranks": 0
+      },
+      {
+        "backend": "CPU/OpenMP",
+        "cpu_threads": 2,
+        "mpi_ranks": 0
+      },
+      {
+        "backend": "CPU/OpenMP",
+        "cpu_threads": 4,
+        "mpi_ranks": 0
+      },
+      {
+        "backend": "CPU/OpenMP",
+        "cpu_threads": 6,
+        "mpi_ranks": 0
+      },
+      {
+        "backend": "CPU/OpenMP",
+        "cpu_threads": 8,
+        "mpi_ranks": 0
+      },
+      {
+        "backend": "CPU/OpenMP",
+        "cpu_threads": 12,
+        "mpi_ranks": 0
+      },
+      {
+        "backend": "CPU/OpenMP",
+        "cpu_threads": 24,
+        "mpi_ranks": 0
+      },
+      {
+        "backend": "MPI",
+        "cpu_threads": 2,
+        "mpi_ranks": 6
+      },
+      {
+        "backend": "MPI",
+        "cpu_threads": 4,
+        "mpi_ranks": 3
+      }
+    ],
+    "executables": {
+      "cpu": {
+        "path": "/tmp/fftw-measure-default/build-gp/gp2d_benchmark_cpu",
+        "sha256": "12f66d991952782a49e3b05bd623ae916004af5c0c0a8dc7672dcf2d08c88df1"
+      },
+      "mpi": {
+        "path": "/tmp/fftw-measure-default/build-gp/gp2d_benchmark_mpi",
+        "sha256": "f5062490358009e2cf01c85950ccd13a8e708071048d6a8b26e506d859863dec"
+      }
+    },
+    "build_options": {
+      "CMAKE_BUILD_TYPE": "Release",
+      "CMAKE_CXX_FLAGS": "",
+      "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
+      "GP2D_CUDA_ARCHITECTURES": ""
+    },
+    "fftw_planning": "estimate",
+    "fftw_thread_library": "fftw3_omp",
+    "openmp_wait_policy": "runtime default",
+    "host_activity": {
+      "sampling_interval_seconds": 2,
+      "sample_count": 120,
+      "peak_sampled_external_cpu_core_equivalents": 0.347
+    },
+    "replaces": "CPU/OpenMP and MPI with more than one thread per rank"
   }
 }

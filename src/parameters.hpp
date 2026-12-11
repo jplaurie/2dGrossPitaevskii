@@ -52,7 +52,7 @@ struct Parameters {
     double vortexTrackingMaxDisplacement = 0.0;
     FieldOutputFormat fieldOutputFormat = FieldOutputFormat::text;
     int hdf5CompressionLevel = 0;
-    FftwPlanning fftwPlanning = FftwPlanning::estimate;
+    FftwPlanning fftwPlanning = FftwPlanning::measure;
     std::filesystem::path fftwWisdomFile;
     bool cudaGraphEnabled = false;
     int threadCount = 0;

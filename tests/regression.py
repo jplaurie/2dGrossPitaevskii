@@ -11,6 +11,7 @@ from pathlib import Path
 
 def write_params(folder, **overrides):
     folder.mkdir(parents=True, exist_ok=True)
+    # Keep FFT plans fixed across invocations that compare exact trajectories.
     values = dict(nx=12, ny=14, aspectRatio=1.5, timeStep=2e-4,
                   numberOfSteps=4, outputIntervalSteps=2, integrator="etd4",
                   dispersionCoefficient=-1, nonlinearityCoefficient=2,
@@ -18,7 +19,7 @@ def write_params(folder, **overrides):
                   hyperviscosityOrder=2, hypoviscosity=0,
                   forcingEnabled="true", forcingProfile="annulus",
                   forcingWavenumber=2, forcingWidth=.7,
-                  forcingAmplitude=.01, randomSeed=7654, threadCount=1,
+                  forcingAmplitude=.01, randomSeed=7654, threadCount=1, fftwPlanning="estimate",
                   dataDirectory=folder / "data", outputDirectory=folder / "output")
     values.update(overrides)
     path = folder / "run.params"
