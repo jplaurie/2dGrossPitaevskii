@@ -8,7 +8,7 @@ from pathlib import Path
 from statistics import median
 
 import matplotlib.pyplot as plt
-from matplotlib.ticker import FuncFormatter, LogLocator, NullLocator
+from matplotlib.ticker import NullLocator
 
 
 COLORS = {"CPU serial": "#577590", "CPU/OpenMP": "#277da1", "MPI": "#bd640d",
@@ -76,28 +76,27 @@ def label(case):
     return backend
 
 
-def backend_plot(samples, physical, title, prefix):
-    figure, (timing, speedup) = plt.subplots(1, 2, figsize=(11.4, 4.5))
+def scaling_plot(samples, styles, title, prefix, *, thread_sweep=False):
+    size = (10.8, 4.3) if thread_sweep else (11.4, 4.5)
+    figure, (timing, speedup) = plt.subplots(1, 2, figsize=size)
     baseline = samples.get(("CPU serial", 0, 0), {})
     resolutions = sorted({n for grids in samples.values() for n in grids})
-    for backend in COLORS:
-        cases = [case for case in samples if case[0] == backend]
-        if not cases:
-            continue
-        preferred = {"CPU/OpenMP": (backend, physical, 0), "MPI": (backend, 1, physical)}
-        case = preferred.get(backend)
-        if case not in cases:
-            case = max(cases, key=lambda item: (item[2], item[1]))
+    for case, style in styles.items():
         grids = samples[case]
         x = sorted(grids)
-        style = {"label": label(case), "color": COLORS[backend], "marker": MARKERS[backend]}
         errorbars(timing, x, [grids[n] for n in x], **style)
         x = sorted(grids.keys() & baseline.keys())
-        if x:
+        if not x:
+            continue
+        if thread_sweep:
+            speedup.plot(x, [median(baseline[n]) / median(grids[n]) for n in x],
+                         linewidth=2, **style)
+        else:
             errorbars(speedup, x, [grids[n] for n in x], [median(baseline[n]) for n in x], **style)
     timing.set(ylabel="Time per ETD4-B step (s)", title="Complete timestep time")
     timing.legend(frameon=False, fontsize=8.5)
-    speedup.set(ylabel="Speedup over serial CPU", title="Backend speedup")
+    speedup.set(ylabel="Speedup over serial CPU",
+                title="Thread-count speedup" if thread_sweep else "Backend speedup")
     speedup.axhline(1, color=".45", linewidth=1, linestyle="--")
     for axis in (timing, speedup):
         axis.set(xlabel="Grid resolution, N (for N × N)", yscale="log")
@@ -110,63 +109,35 @@ def backend_plot(samples, physical, title, prefix):
     save(figure, prefix)
 
 
-def worker_plot(samples, physical, title, prefix):
-    baseline = samples.get(("CPU serial", 0, 0), {})
-    parallel = {case: grids for case, grids in samples.items()
-                if case[0] in ("CPU/OpenMP", "MPI")}
-    workers = sorted({threads * (ranks or 1) for _, threads, ranks in parallel})
-    resolutions = sorted(set(baseline) & {n for grids in parallel.values() for n in grids})
-    if len(workers) < 2 or not resolutions:
+def backend_plot(samples, physical, title, prefix):
+    styles = {}
+    for backend in COLORS:
+        cases = [case for case in samples if case[0] == backend]
+        if not cases:
+            continue
+        preferred = {"CPU/OpenMP": (backend, physical, 0), "MPI": (backend, 1, physical)}
+        case = preferred.get(backend)
+        if case not in cases:
+            case = max(cases, key=lambda item: (item[2], item[1]))
+        styles[case] = {"label": label(case), "color": COLORS[backend], "marker": MARKERS[backend]}
+    scaling_plot(samples, styles, title, prefix)
+
+
+def worker_plot(samples, title, prefix):
+    baseline = ("CPU serial", 0, 0)
+    openmp_cases = sorted(case for case in samples if case[0] == "CPU/OpenMP")
+    if baseline not in samples or not openmp_cases:
         return
-    columns = min(3, len(resolutions))
-    rows = (len(resolutions) + columns - 1) // columns
-    figure, axes = plt.subplots(rows, columns, squeeze=False, sharey=True,
-                                figsize=(3.8 * columns, 2.45 * rows + 1))
-    layouts = sorted({(threads, ranks) for backend, threads, ranks in parallel
-                      if backend == "MPI" and threads > 1})
-    symbols = ["^", "P", "v", "X"]
-    legend = {}
-    for n, axis in zip(resolutions, axes.flat):
-        reference = median(baseline[n])
-        one_worker_type = [
-            ("CPU/OpenMP", [(t, 0) for t in workers], "OpenMP threads"),
-            ("MPI", [(1, r) for r in workers], "Single-threaded MPI ranks"),
-        ]
-        for backend, configurations, name in one_worker_type:
-            points = [(threads * (ranks or 1), parallel[(backend, threads, ranks)][n])
-                      for threads, ranks in configurations
-                      if n in parallel.get((backend, threads, ranks), {})]
-            if points:
-                x, trials = zip(*points)
-                legend[name] = errorbars(axis, x, trials, [reference] * len(x), label=name,
-                                         marker=MARKERS[backend], color=COLORS[backend])
-        for i, (threads, ranks) in enumerate(layouts):
-            trials = parallel[("MPI", threads, ranks)].get(n)
-            if trials:
-                name = f"{ranks} MPI ranks × {threads} threads"
-                legend[name] = errorbars(axis, [threads * ranks], [trials], [reference],
-                                         label=name, linestyle="none", marker=symbols[i % len(symbols)],
-                                         markerfacecolor="white", color=COLORS["MPI"], markersize=7)
-        if physical and workers[-1] > physical:
-            axis.axvspan(physical, workers[-1] * 1.07, color=".9", zorder=0)
-        axis.axhline(1, color=".45", linewidth=1, linestyle="--")
-        axis.set(title=f"{n:,} × {n:,}", yscale="log")
-        axis.yaxis.set_major_locator(LogLocator(base=2, subs=(1,)))
-        axis.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:g}×"))
-        axis.yaxis.set_minor_locator(NullLocator())
-        axis.set_xscale("log", base=2)
-        axis.set_xticks(workers, labels=workers)
-        axis.xaxis.set_minor_locator(NullLocator())
-        axis.grid(True, which="both", alpha=.22)
-    for axis in list(axes.flat)[len(resolutions):]:
-        axis.set_visible(False)
-    figure.suptitle(title, fontsize=11)
-    figure.supxlabel("CPU workers (threads × ranks for MPI)", y=.11, fontsize=10)
-    figure.supylabel("Speedup over serial CPU", fontsize=10)
-    figure.legend(list(legend.values()), list(legend), loc="lower center",
-                  frameon=False, fontsize=8.5, ncol=min(2 * columns, 4))
-    figure.tight_layout(rect=(.02, .13, 1, .95))
-    save(figure, prefix)
+    styles = {baseline: {"label": label(baseline), "color": COLORS["CPU serial"],
+                         "marker": MARKERS["CPU serial"]}}
+    palette = plt.get_cmap("viridis")
+    for index, case in enumerate(openmp_cases, start=1):
+        threads = case[1]
+        suffix = "thread" if threads == 1 else "threads"
+        styles[case] = {"label": f"OpenMP ({threads} {suffix})",
+                        "color": palette(index / (len(openmp_cases) + 1)),
+                        "marker": MARKERS["CPU/OpenMP"]}
+    scaling_plot({case: samples[case] for case in styles}, styles, title, prefix, thread_sweep=True)
 
 
 def main():
@@ -186,7 +157,8 @@ def main():
     host = cpu if gpu == "unknown" else f"{cpu} · {gpu}"
     backend_plot(samples, physical, f"2D Gross–Pitaevskii ETD4-B benchmark\n{host}",
                  args.output_prefix)
-    worker_plot(samples, physical, f"CPU worker scaling · {cpu}", args.worker_output_prefix)
+    worker_plot(samples, f"2D Gross–Pitaevskii CPU thread scaling\n{cpu}",
+                args.worker_output_prefix)
 
 
 if __name__ == "__main__":

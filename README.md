@@ -272,10 +272,10 @@ Each point is the median of five trials. Error bars show the observed minimum an
 maximum. Timing starts after setup and warm-up, includes synchronization, and excludes
 diagnostics, file output, and final GPU download.
 
-The CPU sweep covers 1, 2, 4, 6, 8, 12, and 24 workers, plus two hybrid MPI/OpenMP layouts
-with 12 workers each. The 24-worker points use both SMT hardware threads per core.
+The CPU thread sweep uses 1, 2, 4, 6, 8, 12, and 24 OpenMP threads. The 24-thread runs use
+both SMT hardware threads per core.
 
-![CPU worker scaling](benchmarks/worker_scaling.svg)
+![CPU thread scaling](benchmarks/worker_scaling.svg)
 
 | Grid | Lowest-median OpenMP thread count | Time per step (ms) |
 | ---: | ---: | ---: |

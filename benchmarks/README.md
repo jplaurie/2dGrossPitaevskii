@@ -49,11 +49,10 @@ for OpenMP.
 CUDA runs use one GPU. Mixed CUDA keeps spectral state, integration, coefficients, forcing, and
 noise in FP64 while using FP32 for padded FFT fields and pointwise cubic products.
 
-The backend plots show serial CPU, 12-thread OpenMP, 12 single-threaded MPI ranks, and both CUDA
-precisions. The CPU worker plots show the complete sweep. Points are medians, and error bars span
-the minimum and maximum of the five trial timings, or the corresponding speedups using the
-serial median for that grid. The shaded region in the CPU plots marks counts above 12 physical
-cores.
+The backend plot shows serial CPU, 12-thread OpenMP, 12 single-threaded MPI ranks, and both CUDA
+precisions. The CPU thread plot compares the full OpenMP sweep with the serial executable.
+Points are medians of five trials. Error bars show the observed minimum and maximum.
+Speedups use the serial median for the same grid. The CSVs include the full MPI and hybrid sweeps.
 
 Raw trial data are in [results.csv](results.csv) and [results_large.csv](results_large.csv).
 The matching [system.json](system.json) and [system_large.json](system_large.json) record the
