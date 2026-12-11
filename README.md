@@ -251,36 +251,51 @@ build directory retains its configured selection.
 
 ## Performance benchmark
 
-This benchmark measures complete ETD4-B timesteps on square grids. Each timestep evaluates the
-cubic term four times; each evaluation performs four complex transforms on a 3/2-padded grid.
-Lower time is better. Points are medians of three calibrated trials, with error bars spanning the
-observed minimum and maximum. The speedup panel uses one serial CPU core as its 1.0 baseline.
+The benchmark measures complete ETD4-B timesteps on square grids. Each timestep evaluates
+the cubic term four times, with four complex FFTs per evaluation on a 3/2-padded grid.
+The December 2026 run used a Release build on an AMD Ryzen 9 9900X (12 physical cores,
+24 logical CPUs) and one NVIDIA GeForce RTX 5070. Each point is the median of five trials,
+with bars spanning the observed minimum and maximum. Speedups use the serial CPU median
+for the same grid.
 
-![CPU, MPI, and CUDA backend scaling](benchmarks/backend_scaling.svg)
+![Timestep time and speedup for serial CPU, 12-thread OpenMP, 12-rank MPI, and both CUDA precisions](benchmarks/backend_scaling.svg)
 
-These results were measured on an AMD Ryzen 9 9900X and NVIDIA GeForce RTX 5070 using one serial
-CPU core, 12 OpenMP threads, 12 single-threaded MPI ranks, or one GPU:
-
-| Grid | CPU serial | CPU/OpenMP | MPI | CUDA FP64 | CUDA mixed |
+| Grid | CPU serial | OpenMP, 12 threads | MPI, 12 ranks | CUDA FP64 | CUDA mixed |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 256 x 256 | 39.66 ms | 26.48 ms | 14.26 ms | 1.839 ms | 0.3767 ms |
-| 512 x 512 | 259.4 ms | 146.8 ms | 77.12 ms | 9.208 ms | 1.183 ms |
-| 1,024 x 1,024 | 1.955 s | 935.7 ms | 432.4 ms | 44.24 ms | 5.267 ms |
-| 2,048 x 2,048 | 4.720 s | 2.938 s | 1.984 s | 197.2 ms | 39.93 ms |
+| 64 × 64 | 0.4938 ms | 0.573 ms | 0.3804 ms | 0.2927 ms | 0.0987 ms |
+| 128 × 128 | 4.86 ms | 6.657 ms | 1.432 ms | 0.4986 ms | 0.1224 ms |
+| 256 × 256 | 39.5 ms | 36.51 ms | 4.403 ms | 0.9055 ms | 0.2072 ms |
+| 512 × 512 | 253.5 ms | 130.6 ms | 23.96 ms | 4.481 ms | 0.6678 ms |
+| 1,024 × 1,024 | 1.955 s | 334.9 ms | 180.8 ms | 21.37 ms | 2.935 ms |
+| 2,048 × 2,048 | 4.535 s | 801.3 ms | 982.4 ms | 95.77 ms | 20.99 ms |
 
-At 2,048 x 2,048, OpenMP, MPI, FP64 CUDA, and mixed CUDA are respectively 1.61x, 2.38x, 23.9x,
-and 118x faster than one CPU core. Mixed CUDA is 73.6x faster than CPU/OpenMP, 49.7x faster than
-MPI, and 4.94x faster than FP64 CUDA. MPI outperforms OpenMP on this single socket for this
-transform-heavy cubic evaluation, although both use the same physical cores. These results are
-specific to this machine and implementation.
+At 2,048 × 2,048, mixed CUDA took 20.99 ms per step, a speedup of 216× over serial CPU,
+28.2× over the fastest CPU configuration (24 OpenMP threads), and 4.56× over FP64 CUDA.
 
-The timed region begins after runtime startup, FFT planning, allocation, coefficient/state upload,
-and warm-up. The 64 through 1,024 grids use two warm-up steps and calibrated trials lasting about
-0.75 seconds; the separately collected 2,048 grid uses one warm-up step because one CPU timestep
-already takes several seconds. Synchronization is included at both timing boundaries; diagnostics,
-file output, and final GPU download are excluded. Thus the figure measures sustained timestep
-throughput rather than short-job launch latency. Raw trials, metadata, and reproduction scripts are
-in [`benchmarks/`](benchmarks/).
+![CPU speedup by worker count for all six grids](benchmarks/worker_scaling.svg)
+
+The CPU sweep used 1, 2, 4, 6, 8, 12, and 24 OpenMP threads or single-threaded MPI ranks.
+The 24-worker points use both SMT hardware threads per core. The open markers show
+two hybrid MPI/OpenMP layouts that each use 12 workers. The runner restricts each process
+or MPI rank to its assigned CPUs while letting both OpenMP and FFTW's pthread workers use
+the full assigned mask.
+
+MPI had the lowest CPU median through 1,024 × 1,024. The fastest MPI rank count rose from
+4 at 64 × 64 to 6 at 128 × 128 and 8 at 256 × 256. At 512 × 512, 24 ranks had a slightly
+lower median than 12 ranks, with a wider range of 23.1–42.5 ms versus 23.8–24.9 ms.
+At 2,048 × 2,048, OpenMP led the CPU results. Its 24-thread median was 592.7 ms per step
+(7.65× over serial), and the fastest MPI median was 838.9 ms with 24 ranks.
+
+Trials ran sequentially in shuffled configuration order within each grid. CPU and GPU activity
+was sampled about every two seconds with the desktop session active. Across 929 samples, no other
+GPU compute processes were observed. Peak sampled background CPU use was about 40% of one logical
+CPU.
+
+Timing starts after runtime startup, FFT planning, allocation, coefficient/state upload, and
+warm-up. Each trial targets 0.75 seconds of timed work, with a minimum of three steps through
+1,024 × 1,024 and one at 2,048 × 2,048. Timing includes synchronization and excludes diagnostics,
+file output, and final GPU download. Raw trials, build and activity metadata, and reproduction
+commands are in [benchmarks/](benchmarks/).
 
 The mixed backend retains the spectral state, ETD stages and coefficients, forcing, stochastic
 increments, and extracted nonlinear result in FP64. Only the padded FFT fields and pointwise cubic
