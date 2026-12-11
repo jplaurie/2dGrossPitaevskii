@@ -251,60 +251,43 @@ build directory retains its configured selection.
 
 ## Performance benchmark
 
-The benchmark measures complete ETD4-B timesteps on square grids. Each timestep evaluates
-the cubic term four times, with four complex FFTs per evaluation on a 3/2-padded grid.
-The Release runs used an AMD Ryzen 9 9900X (12 physical cores, 24 logical CPUs) and an NVIDIA
-GeForce RTX 5070. Each point is the median of five trials. Error bars span the observed
-minimum and maximum, and speedups use the serial CPU median for the same grid.
+The measurements time complete ETD4-B steps with 3/2-rule padding on an AMD Ryzen 9 9900X
+and NVIDIA GeForce RTX 5070. OpenMP and hybrid MPI/OpenMP use FFTW's OpenMP library
+(`fftw3_omp`). FFTW planning uses `estimate`.
 
-The OpenMP and hybrid MPI/OpenMP rows were refreshed with FFTW's OpenMP library
-(`fftw3_omp`). Serial CPU, single-threaded MPI ranks, and CUDA retain their original trials.
-FFTW planning uses `estimate` in the benchmark.
+![Backend timestep time and speedup](benchmarks/backend_scaling.svg)
 
-![Timestep time and speedup for serial CPU, 12-thread OpenMP, 12-rank MPI, and both CUDA precisions](benchmarks/backend_scaling.svg)
+Median time per timestep in **milliseconds**.
 
-| Grid | CPU serial | OpenMP, 12 threads | MPI, 12 ranks | CUDA FP64 | CUDA mixed |
+| Grid | CPU serial | OpenMP (12 threads) | MPI (12 ranks) | CUDA FP64 | CUDA mixed |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 64 × 64 | 0.4938 ms | 0.586 ms | 0.3804 ms | 0.2927 ms | 0.0987 ms |
-| 128 × 128 | 4.86 ms | 1.135 ms | 1.432 ms | 0.4986 ms | 0.1224 ms |
-| 256 × 256 | 39.5 ms | 4.621 ms | 4.403 ms | 0.9055 ms | 0.2072 ms |
-| 512 × 512 | 253.5 ms | 27.99 ms | 23.96 ms | 4.481 ms | 0.6678 ms |
-| 1,024 × 1,024 | 1.955 s | 219 ms | 180.8 ms | 21.37 ms | 2.935 ms |
-| 2,048 × 2,048 | 4.535 s | 642.9 ms | 982.4 ms | 95.77 ms | 20.99 ms |
+| 64 × 64 | 0.494 | 0.586 | 0.380 | 0.293 | 0.099 |
+| 128 × 128 | 4.860 | 1.135 | 1.432 | 0.499 | 0.122 |
+| 256 × 256 | 39.501 | 4.621 | 4.403 | 0.905 | 0.207 |
+| 512 × 512 | 253.502 | 27.989 | 23.955 | 4.481 | 0.668 |
+| 1,024 × 1,024 | 1954.836 | 218.982 | 180.787 | 21.375 | 2.935 |
+| 2,048 × 2,048 | 4534.916 | 642.877 | 982.375 | 95.771 | 20.989 |
 
-At 2,048 × 2,048, mixed CUDA took 20.99 ms per step, a
-216× speedup over the serial reference and
-30.6× over the fastest CPU configuration measured.
+Each point is the median of five trials. Error bars show the observed minimum and
+maximum. Timing starts after setup and warm-up, includes synchronization, and excludes
+diagnostics, file output, and final GPU download.
 
-![CPU speedup by worker count for all six grids](benchmarks/worker_scaling.svg)
+The CPU sweep covers 1, 2, 4, 6, 8, 12, and 24 workers, plus two hybrid MPI/OpenMP layouts
+with 12 workers each. The 24-worker points use both SMT hardware threads per core.
 
-The CPU sweep used 1, 2, 4, 6, 8, 12, and 24 OpenMP threads or single-threaded MPI ranks.
-The 24-worker points use both SMT hardware threads per core. The open markers show
-two hybrid MPI/OpenMP layouts that each use 12 workers.
+![CPU worker scaling](benchmarks/worker_scaling.svg)
 
-| Grid | Lowest OpenMP median | Lowest MPI median |
+| Grid | Lowest-median OpenMP thread count | Time per step (ms) |
 | ---: | ---: | ---: |
-| 64 × 64 | 0.2815 ms (6 threads) | 0.2939 ms (4 ranks) |
-| 128 × 128 | 0.9733 ms (6 threads) | 1.046 ms (6 ranks) |
-| 256 × 256 | 4.131 ms (24 threads) | 3.801 ms (8 ranks) |
-| 512 × 512 | 26.07 ms (24 threads) | 23.26 ms (24 ranks) |
-| 1,024 × 1,024 | 174.9 ms (24 threads) | 176.7 ms (24 ranks) |
-| 2,048 × 2,048 | 642.9 ms (12 threads) | 838.9 ms (24 ranks) |
+| 64 × 64 | 6 | 0.282 |
+| 128 × 128 | 6 | 0.973 |
+| 256 × 256 | 24 | 4.131 |
+| 512 × 512 | 24 | 26.071 |
+| 1,024 × 1,024 | 24 | 174.940 |
+| 2,048 × 2,048 | 12 | 642.877 |
 
-Trials ran sequentially in shuffled configuration order within each grid. Timing starts
-after runtime startup, FFT planning, allocation, coefficient/state upload, and warm-up.
-Each trial targets 0.75 seconds of timed work, with a minimum of three steps through
-1,024 × 1,024 and one at 2,048 × 2,048. Timing includes synchronization and excludes diagnostics,
-file output, and final GPU download. Raw trials, activity metadata, and reproduction commands
-are in [benchmarks/](benchmarks/).
-
-The mixed backend retains the spectral state, ETD stages and coefficients, forcing, stochastic
-increments, and extracted nonlinear result in FP64. Only the padded FFT fields and pointwise cubic
-products use FP32. It supports the same rectangular geometries, integrators, forcing profiles,
-damping, output, and restart path as full CUDA. Across those configurations plus a 64-step
-rectangular ETD4 case, the largest observed relative difference from the CPU FP64 reference was
-4.68e-10. Long chaotic trajectories should not be expected to remain identical to full FP64; use
-`gross_pitaevskii_cuda` when full-double nonlinear evaluation is required.
+Raw measurements, build settings, and reproduction commands are in the
+[benchmark guide](benchmarks/README.md).
 
 ## Quick start
 
